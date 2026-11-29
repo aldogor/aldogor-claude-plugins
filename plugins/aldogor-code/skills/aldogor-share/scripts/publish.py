@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Publishes the public version of a repository from its private one.
 
-Two repositories, one direction: the private repository (conventionally `<name>-internal` on GitHub, cloned in
+Two repositories, one direction: the private repository (conventionally `<project>-lab` on GitHub, cloned in
 the folder of the same name) is where all the work happens; the public repository only receives what the private
 one lists in `publish.txt`, one commit per publication, and never its history. The public repository sits in a
-sibling clone that nobody works in (conventionally the folder `<name>`), so the private history can never be
+sibling clone that nobody works in (conventionally the folder `<project>-<kind>`), so the private history can never be
 pushed to the public remote by mistake.
 
 publish.txt, at the private repository's root, is an include-list: a file the list does not name stays private,
@@ -34,7 +34,12 @@ Before anything is written, the publication stops on any of these findings:
     Stripe keys);
   - a file holding a value of a local values file: an ignored .env or local.properties on this machine, compared
     whole and through the long tokens inside it, since a link can come back in another shape around the same ID.
-    Reports name the variable and never print the value.
+    Reports name the variable and never print the value;
+  - a published README.md without the Contributions row in its contact table, the row that sends contributors
+    to issues and says that the repository takes no pull requests (aldogor-share, section 4);
+  - pull requests open on the public repository, asked of GitHub through the gh CLI when the public clone has a
+    GitHub origin: a pull request merged there would be undone by the next publication. Without gh, a network
+    or a GitHub origin the setting is reported as not checked.
 Files over 10 MB are reported. The public clone then becomes exactly the published tree: files the list no
 longer names are removed from it. The push stays the user's step.
 
@@ -78,6 +83,10 @@ LOCAL_VALUES = re.compile(r"(^|/)(local\.properties|\.env(\.[^/]+)?)$")
 ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*?)\s*$")
 NOT_A_VALUE = re.compile(r"(?i)^(your|change|example|placeholder|xxx|todo|none|null|true|false|localhost|development|production|test)(\b|_)|^<.*>$|^[a-z][a-z0-9+.-]*://([^/@\s]*@)?(localhost|127\.0\.0\.1)\b")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{16,}")
+# The row a public copy's README carries in its contact table, after the Bug reports row (aldogor-share,
+# section 4): contributions arrive as issues, because the copy is generated and takes no pull requests.
+CONTRIBUTIONS_ROW = re.compile(r"^\|\s*Contributions\s*\|.*\bIssues\b.*\bpull requests\b.*\|\s*$", re.M)
+GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
 
 
 class PublishError(Exception):
@@ -255,6 +264,34 @@ def write_tree(target: pathlib.Path, blobs: dict[str, bytes]) -> tuple[int, int]
     return written, removed
 
 
+def readme_findings(blobs: dict[str, bytes]) -> list[str]:
+    """The published README against the standard of a public copy: its contact table holds the Contributions row."""
+    readme = blobs.get("README.md")
+    if readme is None or CONTRIBUTIONS_ROW.search(readme.decode("utf-8", errors="replace")):
+        return []
+    return ["README.md has no Contributions row: add it to the contact table, after the Bug reports row (aldogor-share, section 4)"]
+
+
+def public_repository(target: pathlib.Path) -> str | None:
+    """owner/name of the public clone's origin on GitHub, or None when the clone or a GitHub origin is missing."""
+    if not (target / ".git").exists():
+        return None
+    url = subprocess.run(["git", "-C", str(target), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    m = GITHUB_ORIGIN.search(url)
+    return m.group(1) if m else None
+
+
+def pull_requests_open(slug: str) -> bool | None:
+    """Whether GitHub has pull requests turned on for owner/name: True, False, or None when it cannot be asked
+    (no gh CLI, no network, no access). The gh CLI is the one tool here that needs the network."""
+    try:
+        res = subprocess.run(["gh", "api", f"repos/{slug}", "--jq", ".has_pull_requests"], capture_output=True, text=True, timeout=30)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    answer = res.stdout.strip()
+    return {"true": True, "false": False}.get(answer) if res.returncode == 0 else None
+
+
 def publish(repo: pathlib.Path, check_only: bool = False, message: str | None = None, log=print) -> tuple[str | None, pathlib.Path]:
     """Build, check and commit the public version; return (the new commit's summary or None, the public clone)."""
     root = pathlib.Path(git(repo, "rev-parse", "--show-toplevel").stdout.strip())
@@ -267,7 +304,14 @@ def publish(repo: pathlib.Path, check_only: bool = False, message: str | None = 
     if held:
         log("held back, never public: " + ", ".join(held))
     blobs = {d: git(root, "show", f"HEAD:{s}", text=False).stdout for d, s in selected.items()}
-    findings = scan(blobs) + local_value_findings(root, blobs, manifest["public-value"])
+    findings = scan(blobs) + local_value_findings(root, blobs, manifest["public-value"]) + readme_findings(blobs)
+    # The public copy takes no pull requests. GitHub is asked only when the clone names a GitHub repository.
+    slug = public_repository(target)
+    state = pull_requests_open(slug) if slug else None
+    if state:
+        findings.append(f"pull requests are open on {slug}: turn them off (gh api -X PATCH repos/{slug} -F has_pull_requests=false)")
+    elif state is None:
+        log("pull requests on the public repository: not checked" + (f" ({slug} did not answer through gh)" if slug else " (the public clone has no GitHub origin yet)"))
     if findings:
         raise PublishError("\n".join(findings))
     for d, data in sorted(blobs.items()):

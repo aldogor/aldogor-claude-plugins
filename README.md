@@ -55,6 +55,13 @@ In a shared project, `.claude/settings.json` can declare the marketplace and the
 
 A project keeps a `JOURNAL.md` of dated entries that ends with one open list, edited in place, which is the state of the work; citations are inline (author and year) and link to the DOI; dashes are never used as punctuation; a value with no source is written [n/d]. The skills work without these conventions, but they are written around them.
 
+## Contact
+
+| Purpose | Contact |
+|---------|---------|
+| Bug reports | [GitHub Issues](https://github.com/aldogor/aldogor-claude-plugins/issues) |
+| Contributions | Welcome as [GitHub Issues](https://github.com/aldogor/aldogor-claude-plugins/issues), including proposed fixes. This repository is published from the project's private working repository, where changes are made, so it does not take pull requests; an accepted fix appears here with the next update. |
+
 ## Provenance and licence
 
 MIT licence. The skills are maintained in the author's private configuration repository and published here. Ideas adapted from other packages are listed, with source, commit and licence, in [UPSTREAM.md](UPSTREAM.md); where a source carries a noncommercial licence (academic-research-skills, CC BY-NC 4.0), only workflow ideas were taken and re-authored, with no text copied.
