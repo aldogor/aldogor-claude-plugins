@@ -18,6 +18,8 @@ import publish as pub  # noqa: E402
 
 GIT_ENV = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.org", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.org"}
 FAKE_AWS = "AKIA" + "IOSFODNN7EXAMPLE"
+# The Contributions row of a public copy's README (aldogor-share, section 4), which the publication requires.
+ROW = "| Contributions | Welcome as [GitHub Issues](https://github.com/owner/proj/issues), including proposed fixes. This repository is published from the project's private working repository, where changes are made, so it does not take pull requests; an accepted fix appears here with the next update. |\n"
 
 
 def git(repo: pathlib.Path, *args: str) -> str:
@@ -37,7 +39,7 @@ class PublishTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self._tmp.cleanup)
-        self.private = self.tmp / "proj-internal"
+        self.private = self.tmp / "proj-lab"
         self.target = self.tmp / "proj"
 
     def repo(self, files: dict[str, str], manifest: str) -> pathlib.Path:
@@ -58,7 +60,7 @@ class PublishTest(unittest.TestCase):
 
     def test_publishes_the_listed_files_with_renames_and_nothing_else(self):
         self.repo(
-            {"app/main.py": "x", "app/__pycache__/m.pyc": "c", "public/README.md": "public readme", "public/meta/m.json": "{}", "docs/notes.md": "private", "CLAUDE.md": "rules"},
+            {"app/main.py": "x", "app/__pycache__/m.pyc": "c", "public/README.md": "public readme\n" + ROW, "public/meta/m.json": "{}", "docs/notes.md": "private", "CLAUDE.md": "rules"},
             "target: ../proj\napp/**\nCLAUDE.md\npublic/README.md -> README.md\npublic/meta/** -> .meta/\n",
         )
         commit, target = self.run_publish()
@@ -78,7 +80,7 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.published(), ["a.md"])
 
     def test_globs_hold_back_never_public_files(self):
-        self.repo({"README.md": "r", "JOURNAL.md": "j", "CLAUDE.local.md": "l", "literature/bibliography.json": "[]", "literature/Smith_2020.md": "text"}, "target: ../proj\n*.md\nliterature/**\n")
+        self.repo({"README.md": "r\n" + ROW, "JOURNAL.md": "j", "CLAUDE.local.md": "l", "literature/bibliography.json": "[]", "literature/Smith_2020.md": "text"}, "target: ../proj\n*.md\nliterature/**\n")
         logs = []
         pub.publish(self.private, log=logs.append)
         self.assertEqual(self.published(), ["README.md", "literature/bibliography.json"])
@@ -133,7 +135,7 @@ class PublishTest(unittest.TestCase):
 
     def test_a_variable_declared_public_publishes(self):
         host = "https://api.example.org/" + "v2"
-        self.repo({".gitignore": ".env\n", "README.md": f"The service answers at {host}.\n"}, f"target: ../proj\npublic-value: SERVICE_URL\nREADME.md\n")
+        self.repo({".gitignore": ".env\n", "README.md": f"The service answers at {host}.\n" + ROW}, f"target: ../proj\npublic-value: SERVICE_URL\nREADME.md\n")
         write(self.private / ".env", f"SERVICE_URL={host}\n")
         self.assertIsNotNone(self.run_publish()[0])
 
@@ -161,6 +163,39 @@ class PublishTest(unittest.TestCase):
         self.repo({"a.md": "a"}, "target: ../proj\nmissing.md\n")
         with mock.patch("sys.stdout.reconfigure", create=True):
             self.assertEqual(pub.main(["--repo", str(self.private)]), 1)
+
+    def test_a_readme_without_the_contributions_row_stops_the_publication(self):
+        # a Bug reports row alone is not the standard: the row that refuses pull requests must be there
+        self.repo({"README.md": "| Bug reports | [GitHub Issues](https://github.com/owner/proj/issues) |\n"}, "target: ../proj\nREADME.md\n")
+        with self.assertRaises(pub.PublishError) as caught:
+            self.run_publish()
+        self.assertIn("no Contributions row", str(caught.exception))
+        self.assertFalse(self.target.exists())  # nothing was written
+
+    def test_open_pull_requests_on_the_public_repository_stop_the_publication(self):
+        self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
+        self.run_publish()  # a first publication creates the clone, which has no origin yet: nothing to ask
+        git(self.target, "remote", "add", "origin", "https://github.com/owner/proj.git")
+        write(self.private / "a.md", "b")
+        git(self.private, "commit", "-q", "-am", "second")
+        with mock.patch.object(pub, "pull_requests_open", return_value=True) as asked:
+            with self.assertRaises(pub.PublishError) as caught:
+                self.run_publish()
+        asked.assert_called_once_with("owner/proj")
+        self.assertIn("pull requests are open on owner/proj", str(caught.exception))
+        # turned off, or GitHub not answering, lets the publication through
+        for answer in (False, None):
+            with mock.patch.object(pub, "pull_requests_open", return_value=answer):
+                self.run_publish()
+
+    def test_the_pull_requests_setting_is_read_from_gh(self):
+        done = lambda out, code=0: subprocess.CompletedProcess([], code, stdout=out, stderr="")
+        for out, code, expected in (("true\n", 0, True), ("false\n", 0, False), ("", 1, None), ("null\n", 0, None)):
+            with mock.patch.object(pub.subprocess, "run", return_value=done(out, code)) as run:
+                self.assertIs(pub.pull_requests_open("owner/proj"), expected)
+            self.assertEqual(run.call_args.args[0][:3], ["gh", "api", "repos/owner/proj"])
+        with mock.patch.object(pub.subprocess, "run", side_effect=FileNotFoundError):  # no gh CLI on this machine
+            self.assertIsNone(pub.pull_requests_open("owner/proj"))
 
 
 if __name__ == "__main__":

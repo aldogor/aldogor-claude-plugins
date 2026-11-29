@@ -22,8 +22,10 @@ this script changes with them, in the same commit. It reads the repository and c
   - publication: a public version is published from an include-list (publish.txt) into a sibling clone with
     aldogor-share's publish script, so an exclude-list (public_exclude.txt) or a remote named public in the
     working clone is the older model;
-  - the repository's folder carries its GitHub repository's name: a project with a public version is cloned
-    in the folder `<name>-internal`, and its public clone is the sibling folder `<name>`;
+  - the repository's folder carries its GitHub repository's name: a project with two sides keeps its private
+    one in the folder `<project>-lab` and its public one in the sibling folder `<project>-<kind>`;
+  - a fork, recognised by its remote named upstream, is someone else's project and follows that project's
+    rules: like a generated public copy, it is checked for its git state and for .env only;
   - every tracked top-level folder belongs to the standard layout (docs/, literature/, data/, outputs/,
     scripts/, tests/ and archive/, plus the src/, public/, assets/, app/ and gradle/ that development stacks
     bring) or has its line in README.md or CLAUDE.md saying what it holds: a folder the project needs is
@@ -226,8 +228,8 @@ def publication_findings(repo: pathlib.Path) -> list[str]:
             out.append(f"{rel} is an exclude-list: publish with an include-list (publish.txt) through aldogor-share's publish script")
     if "public" in git(repo, "remote").stdout.split():
         out.append("the public repository is a remote of this clone: publish into a sibling clone with aldogor-share's publish script")
-    # Every clone's folder carries its GitHub repository's name, the -internal of a private repository with a
-    # public version included, so that the folder, the repository and the desktop app's sidebar (which shows the
+    # Every clone's folder carries its GitHub repository's name, the lab of a project with a public side
+    # included, so that the folder, the repository and the desktop app's sidebar (which shows the
     # GitHub name) agree. Case is ignored, since Windows folders are case-insensitive.
     name = github_name(repo)
     if name and name.lower() != repo.name.lower():
@@ -327,8 +329,10 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
     """The project's state and the conventions it breaks, as a dict whose "findings" lists one line each.
 
     visibility: public, private, local-only or remote-unknown; None asks GitHub. mirror: a generated copy of
-    another repository (the public plugins), checked for git state and .env only. "claude_words" is the number
-    of words of CLAUDE.md as a string like the other fields, "-" without the file: information, never a finding."""
+    another repository (the public plugins), checked for git state and .env only. A fork, which is a clone with
+    a remote named upstream, is checked the same way, since the project it belongs to sets its own conventions.
+    "claude_words" is the number of words of CLAUDE.md as a string like the other fields, "-" without the file:
+    information, never a finding."""
     top = git(repo, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
         raise SystemExit(f"{repo} is not inside a git repository")
@@ -352,13 +356,18 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
     merged = [b.strip() for b in git(repo, "branch", "--merged", base, "--format=%(refname:short)").stdout.splitlines() if b.strip() and b.strip() not in (base, branch)]
     journal_path = repo / "JOURNAL.md"
     journal_text = journal_path.read_text(encoding="utf-8", errors="replace") if journal_path.is_file() else None
-    named = "mirror" if mirror else practice(repo)
+    # A remote named upstream marks a fork: someone else's repository, whose branch names, layout and
+    # instruction files are that project's to decide.
+    fork = "upstream" in git(repo, "remote").stdout.split()
+    # A mirror and a fork are both outside the user's conventions, so the checks below skip them alike.
+    foreign = mirror or fork
+    named = "mirror" if mirror else "fork" if fork else practice(repo)
     journal = journal_form(journal_text)
     claude_md = repo / "CLAUDE.md"
     words = str(len(claude_md.read_text(encoding="utf-8", errors="replace").split())) if claude_md.is_file() else "-"
 
     f = []
-    if not mirror:
+    if not foreign:
         if not (repo / "CLAUDE.md").is_file():
             f.append("no CLAUDE.md")
         elif named == "-":
@@ -387,13 +396,13 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
         for path in journal_header_missing(journal_text, repo):
             f.append(f"journal: its header names {path}, which does not exist")
     for name in ("TODO.md", "CHANGELOG.md"):
-        if (repo / name).is_file() and not mirror:
+        if (repo / name).is_file() and not foreign:
             f.append(f"{name} present: fold it into the journal's open list, or leave the changes to git")
     if tracked(repo, ".env"):
         f.append(".env tracked by git")
     elif not ignored(repo, ".env"):
         f.append(".env not ignored")
-    if not mirror:
+    if not foreign:
         f += literature_findings(repo)
         f += publication_findings(repo)
         f += layout_findings(repo)
