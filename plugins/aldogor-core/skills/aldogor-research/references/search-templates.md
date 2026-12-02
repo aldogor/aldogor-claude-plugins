@@ -13,8 +13,8 @@ Route names say how the record was found: `citation-forward:<seed>`, `citation-b
 
 One row per term or heading tested, in the order of the decisions. Counts come from `search_strategy.py` or from the platform, with the date of the run; a count the user ran is marked as theirs.
 
-| date | block | element | source (objective, conceptual, thesaurus, prior review, agent, control query) | thesaurus lookup | unique records | read (all or sample n) | eligible or possible found | decision (keep, narrow, remove) | reason |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| date | database | block | element | source (objective, conceptual, thesaurus, prior review, agent, control query) | thesaurus lookup | unique records | sampled 20, in another sense | variant tested | records the variant drops | read (all or sample n) | eligible or possible (Claude) | eligible or possible (user) | records the two readings disagree on | upper bound lost (share and records) | known records lost | decision (add, keep, narrow, remove) | reason |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## Headings by database
 
@@ -25,8 +25,15 @@ The PubMed heading is the one looked up with `mesh`. The other columns hold a pr
 
 ## Results by database
 
-| database (platform) | date | final line count | known records present | known records retrieved | absent from the database | records only this database holds | run by |
-| --- | --- | --- | --- | --- | --- | --- | --- |
+| database (platform) | coverage (editions, years, sources searched together) | date | final line count | known records present | known records retrieved | absent from the database | records only this database holds | run by | search history file |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+## AI use
+
+One row per task in which Claude made or suggested a judgement or ran a search, reported in the review's methods and under PRISMA-S item 7 (or item 8 for the strategies Claude ran), as the joint position statement on AI in evidence synthesis asks ([Flemyng et al., 2025](https://doi.org/10.11124/JBIES-25-00480)).
+
+| task (terms proposed, eligibility of records read, platforms run, PRESS pre-check, translation) | model and version | dates | what it produced | checked by | how it was checked |
+| --- | --- | --- | --- | --- | --- |
 
 ## PRESS 2015 pre-check
 
