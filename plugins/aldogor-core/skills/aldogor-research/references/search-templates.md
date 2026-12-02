@@ -11,22 +11,22 @@ Route names say how the record was found: `citation-forward:<seed>`, `citation-b
 
 ## Decision log
 
-One row per term or heading tested, in the order of the decisions. Counts come from `search_strategy.py` with the date of the run; a count from a subscription database is marked as reported by the user.
+One row per term or heading tested, in the order of the decisions. Counts come from `search_strategy.py` or from the platform, with the date of the run; a count the user ran is marked as theirs.
 
 | date | block | element | source (objective, conceptual, thesaurus, prior review, agent, control query) | thesaurus lookup | unique records | read (all or sample n) | eligible or possible found | decision (keep, narrow, remove) | reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## Headings by database
 
-The PubMed heading is the one looked up with `mesh`. The other columns hold a proposed equivalent marked "to look up" until the user writes what the thesaurus says (heading as it exists, explode or not, scope).
+The PubMed heading is the one looked up with `mesh`. The other columns hold a proposed equivalent marked "to look up" until the platform's thesaurus has been read: the heading as it exists, explode or not, scope.
 
-| concept | MeSH (looked up) | Emtree | CINAHL Headings | APA Thesaurus | ERIC descriptor (looked up) |
-| --- | --- | --- | --- | --- | --- |
+| concept | MeSH (looked up) | Emtree | CINAHL Headings | APA Thesaurus |
+| --- | --- | --- | --- | --- |
 
 ## Results by database
 
-| database (platform) | date | final line count | known records present | known records retrieved | absent from the database | reported by |
-| --- | --- | --- | --- | --- | --- | --- |
+| database (platform) | date | final line count | known records present | known records retrieved | absent from the database | records only this database holds | run by |
+| --- | --- | --- | --- | --- | --- | --- | --- |
 
 ## PRESS 2015 pre-check
 

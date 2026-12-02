@@ -4,7 +4,13 @@ A method for building a new search strategy, or reviewing an existing one, the w
 
 ## Who does what
 
-Claude runs PubMed and ERIC, looks up MeSH and the ERIC Thesaurus, reads records and keeps the log. The user runs every database behind a subscription (Embase, CINAHL, APA PsycInfo, Web of Science, Scopus), looks up Emtree, CINAHL Headings and the APA Thesaurus, decides the eligibility of the records Claude marks as doubtful, and has the strategy peer reviewed by a librarian. For those steps Claude writes exactly what to run and what to report back, and enters the user's numbers in the log as theirs.
+Claude runs PubMed through the script and the databases behind a subscription in the user's own browser, through the institution's proxy, once the user has signed in, following `platforms.md`: it enters the lines, reads the counts, and looks headings up in each platform's thesaurus. It reads records and keeps the log. The user signs in, downloads or approves the download of each export, decides the eligibility of the records Claude marks as doubtful, and has the strategy peer reviewed by a librarian. Where Claude cannot reach the user's browser, the user runs the same steps from the lines Claude writes, and Claude enters the user's numbers in the log as theirs.
+
+## Choosing the databases
+
+Every review searches a core set: MEDLINE through PubMed, Embase, and one multidisciplinary index, Scopus or Web of Science. No single database finds all the included studies of a review, and in [Bramer et al. (2017)](https://doi.org/10.1186/s13643-017-0644-y) Embase, MEDLINE and Web of Science with Google Scholar reached the best recall across 58 reviews, while subject databases added included studies only when the topic was theirs.
+
+A subject database joins the core set when the review's field is its own (CINAHL for nursing and allied health, APA PsycInfo for behaviour, attitudes and psychometric instruments, IEEE Xplore or the ACM Digital Library for computing, CENTRAL for trials) and the known records show what it adds: its known-records line tells which known records it holds, and a database that holds known records the core set lacks enters. The second multidisciplinary index enters on the same test. With few known records absence proves little, so the reason written for each database gives both the count and the field. The protocol lists the databases with their reasons before the search.
 
 Four rules hold throughout, because each answers a failure seen in strategies built by reasoning or by language models ([Wang et al., 2023](https://doi.org/10.1145/3539618.3591703) found that 55-66% of the MeSH terms ChatGPT generated do not exist):
 
@@ -18,8 +24,9 @@ Four rules hold throughout, because each answers a failure seen in strategies bu
 Everything lives in one folder for the review (in Claude Code, the project's own; intermediate files in the scratchpad):
 
 - `strategy.txt`: one named line per concept block and a final line that combines them, in the format of `scripts/search_strategy.py` (its docstring). Each version that is tested is kept with its date.
-- `known.csv`: the known eligible records, with the columns id (PMID or DOI), set, route (how the record was found) and label, and optionally doi and title, which spare the lookups of `known-lines` and `eric`.
+- `known.csv`: the known eligible records, with the columns id (PMID or DOI), set, route (how the record was found) and label, and optionally doi and title, which spare the lookups of `known-lines` and `exports`.
 - `log.jsonl`: every query the script sent, written by `--log`.
+- `exports/`: each platform's export of the final result, named by database.
 - The decision log and the PRESS and PRISMA-S forms, from `search-templates.md`.
 
 ## Path 1: building a new strategy
@@ -44,7 +51,7 @@ Everything lives in one folder for the review (in Claude Code, the project's own
 
    Every candidate keeps its source.
 
-6. **Thesaurus.** Run `mesh` on every MeSH candidate: descriptor or entry term of which descriptor, year introduced, tree numbers, narrower descriptors, previous indexing. Then decide whether to explode it, comparing the exploded and unexploded counts. A heading introduced recently needs its previous indexing in the block too, because older records keep the old heading. Run `eric-thesaurus` on the ERIC descriptors. For Emtree, CINAHL Headings and the APA Thesaurus, Claude fills the table of `search-templates.md` with the PubMed heading and a proposed equivalent marked "to look up", and the user looks each one up.
+6. **Thesaurus.** Run `mesh` on every MeSH candidate: descriptor or entry term of which descriptor, year introduced, tree numbers, narrower descriptors, previous indexing. Then decide whether to explode it, comparing the exploded and unexploded counts. A heading introduced recently needs its previous indexing in the block too, because older records keep the old heading. For Emtree, CINAHL Headings and the APA Thesaurus, Claude fills the table of `search-templates.md` with the PubMed heading and a proposed equivalent, then looks each one up in the platform's own thesaurus and writes what it says (the heading as it exists, explode or not, scope).
 
 7. **First strategy and checks.** Write `strategy.txt` and run it with `run --strategy`, which numbers each line with its count and reports what PubMed did not do as written:
    - a quoted phrase or heading not found;
@@ -65,20 +72,18 @@ Everything lives in one folder for the review (in Claude Code, the project's own
     - each missed record with the block that loses it;
     - the records absent from PubMed, kept apart from those present and not retrieved.
 
-    In ERIC, `eric --known` takes the same CSV: records given by PMID or DOI are found by their title (from the CSV, PubMed or Crossref), matched both ways so that a short title does not match an older record that merely contains its words.
-
     Then estimate the workload: Claude reads a random sample of 200 records of the final result, and the number needed to read is the reciprocal of the eligible share ([Bachmann et al., 2002](https://doi.org/10.1197/jamia.m1124)). It is reported as Claude's estimate. Once the sealed records have been opened, a strategy changed to retrieve them reports its recall as "after revision", never as validation.
 
 11. **Translation.** Translate the strategy for each database with the syntax of its platform (next section) and the heading table. Peer review comes before translation, as PRESS recommends. Claude first fills the PRESS form from its own reading (it is a pre-check, not a peer review), and the librarian then reviews the MEDLINE strategy. The pre-check runs in an agent that did not build the strategy, and both it and the librarian receive the decision log beside the strategy: a reviewer who does not see it asks again for the terms removed on evidence.
 
-12. **Report.** Report each strategy as run, with database, platform, date and count per line, and fill the PRISMA-S table.
+12. **Report.** Report each strategy as run, with database, platform, date and count per line, the known records each database retrieved and the records only one database holds (`exports`), and fill the PRISMA-S table.
 
 ## Path 2: reviewing an existing strategy
 
 The output is what a librarian can check: numbered lines with counts, a filled PRESS form, and proposals with their measured effect. It is not a verdict.
 
 1. Write the strategy into `strategy.txt` as it was run, one line per block. Run `run --strategy` and record each count and translation problem.
-2. Look up every heading (`mesh`, `eric-thesaurus`; the table of headings to look up for the other thesauri).
+2. Look up every heading (`mesh` for MeSH, the platform's own thesaurus for the others).
 3. Start from the doubts written by the reviewers or the librarians, one per PRESS element.
 4. Build known records by independent routes (Path 1, step 2) if the review has none; this is usually most of the work.
 5. Run `recall` with and without headings, the control queries, and `split` on each block. Run `unique` on the terms in doubt and read the records they bring.
@@ -107,16 +112,17 @@ Each element's records are read on the eligibility criteria, and the element is 
 
 The table follows the vendors' help pages (Elsevier support for Embase and Scopus, EBSCO Connect, Clarivate's Web of Science help). Truncation needs at least three letters before `*` in Embase, EBSCO and Scopus. In EBSCO `#` marks one optional letter (`colo#r`), and a wildcard inside quotes is expanded. Wildcards and truncation differ between platforms and inside proximity (Cochrane technical supplement, section 3.8). Each translation checks the platform's own help on any point the table leaves open, and a line that the platform's search history shows rewritten is reported.
 
-For each database the user receives one block of instructions:
+Each database is run in four steps:
 
-1. The numbered lines to run, in order.
-2. A known-records line to run alone first, by DOI where the table gives a field and by title phrase elsewhere, written by `known-lines --known` (DOIs in batches, and the title phrases of a random sample for EBSCOhost). A count lower than the number of known records means that some are absent from the database, or that a title phrase failed; the user reports which ones the line does not find.
-3. The final line AND the known-records line.
+1. The numbered lines, in order, each read back as the platform registered it before its count is taken: search boxes cut long queries without warning, and a cut query returns a plausible count.
+2. The known-records line alone, by DOI where the table gives a field and by title phrase elsewhere, written by `known-lines --known` (DOIs in batches, and the title phrases of a random sample for EBSCOhost). A count lower than the number of known records means that some are absent from the database, or that a title phrase failed; the records the line does not find are listed.
+3. The final line AND the known-records line, which gives the known records present and not retrieved.
+4. The export of the final line (RIS, CSV, or the platform's text format), saved in `exports/`.
 
-The user reports the count of every line, the date, the platform's version of any line it rewrote, and the known records retrieved and not retrieved. Claude enters them in the log and in the recall table by database, keeping apart the records absent from the database and those present but not retrieved.
+The log takes the count of every line, the date, the platform and its version of any line it rewrote. `exports NAME=FILE... --known known.csv` then compares the exports: the distinct records across databases, the records only one database holds, those each pair shares, and the known records each export holds. The known-records lines of step 2 keep apart the records absent from a database and those it holds but the strategy missed.
 
 ## The script
 
-In Claude Code, `scripts/search_strategy.py` in this skill's folder runs every step above that has a public source (PubMed through E-utilities, MeSH, ERIC and its thesaurus) and writes what the user runs on the subscription platforms (`translate`, `known-lines`). Its docstring and `--help` describe the commands. It needs `python -m pip install requests`. With `--log` every query goes into the log with its date and count. A free NCBI API key in the environment variable `NCBI_API_KEY` raises the rate limit. The tests run offline: `python -m pytest scripts/test_search_strategy.py`.
+In Claude Code, `scripts/search_strategy.py` in this skill's folder runs every step above that has a public source (PubMed through E-utilities and MeSH), writes what is run on the subscription platforms (`translate`, `known-lines`), and compares their exports (`exports`). Its docstring and `--help` describe the commands. It needs `python -m pip install requests`. With `--log` every query goes into the log with its date and count. A free NCBI API key in the environment variable `NCBI_API_KEY` raises the rate limit. The tests run offline: `python -m pytest scripts/test_search_strategy.py`.
 
 In claude.ai chat the script does not run. `PubMed:search_articles` gives counts, and `PubMed:get_article_metadata` gives records. The steps that need the MeSH lookup, the query translation or `unique` and `recall` are left for Claude Code, and the chat says which ones were not done.
