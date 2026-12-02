@@ -58,7 +58,8 @@ Subcommands (PubMed through NCBI E-utilities)
                                      the final result set of each database as exported from its platform (RIS,
                                      CSV or tab-delimited with a header, Web of Science plain text, or a list of
                                      PMIDs): distinct and unique records per database, the records each pair
-                                     shares, and the known records each database retrieved
+                                     shares, and the known records each database retrieved; a comparison of
+                                     databases, not the deduplicated count of the PRISMA flow diagram
 
 The known-records CSV has a header with the columns id (a PMID or a DOI), set (for example gate, development,
 validation), route (how the record was found) and label (free text); optional doi and title columns save the
@@ -1380,7 +1381,8 @@ def cmd_exports(a):
     complete_known(known)
     rows, overlap, union, rows_known = compare_exports(exports, known)
     say(f'Exports compared ({datetime.date.today()}): {union} distinct records across {len(exports)} databases '
-        '(the same record when DOI, PMID or title match)')
+        '(the same record when DOI, PMID or title match). This compares the databases; the count in the PRISMA '
+        'flow diagram comes from the deduplication done in the review\'s reference manager or screening tool.')
     print_table(rows, ['database', 'records', 'no_identifier', 'distinct', 'unique', 'known', 'known_unique'])
     say('\nRecords shared by each pair of databases:')
     print_table(overlap, ['database'] + list(exports))
