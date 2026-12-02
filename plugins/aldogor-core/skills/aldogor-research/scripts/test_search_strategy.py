@@ -1,6 +1,6 @@
 """Tests for search_strategy.py: the strategy file, the element operations, the statistics, the parsers of
-PubMed XML and of ERIC Thesaurus pages, the translation checks, and the recall and splitting logic with the
-network replaced by stand-ins. No network call; the records are fictitious.
+PubMed XML and of the platforms' exports, the translation checks, and the recall, splitting and comparison
+logic with the network replaced by stand-ins. No network call; the records are fictitious.
 
 Run with: python -m pytest <this folder>
 """
@@ -182,27 +182,6 @@ def test_frequencies_flag_terms_frequent_in_development_and_rare_in_background()
     assert not words['curriculum']['meets']          # one development record of three, below 0.5
     assert 'ai competency' in {r['feature'] for r in out['phrase']}
     assert 'and' not in words                        # stop words are left out
-
-
-# ---------------------------------------------------------------- ERIC Thesaurus pages
-ERIC_DESCRIPTOR = '''<html><title>Thesaurus - Nursing Education</title><body>
-<div>Nursing Education</div><div>Scope Note:</div><div>Formal instruction in nursing.</div>
-<div>Category:</div><div>Health and Safety</div>
-<div>Broader Terms</div><div>Medical Education</div><div>Narrower Terms</div><div>N/A</div>
-<div>Related Terms</div><div>Nurses</div><div>Added to ERIC: 3/5/1980</div></body></html>'''
-ERIC_SYNONYM = '''<html><title>Thesaurus - Machine Learning</title><body><div>Machine Learning</div>
-<div>Synonym</div><div>Instead of this term use:</div><div>Artificial Intelligence</div>
-<div>Added to ERIC: 12/2/2022</div></body></html>'''
-ERIC_ABSENT = '<html><title>Thesaurus entry not found</title><div>Could not find specified thesaurus entry in ERIC.</div></html>'
-
-
-def test_parse_eric_thesaurus():
-    d = ss.parse_eric_thesaurus('Nursing Education', ERIC_DESCRIPTOR)
-    assert d['status'] == 'descriptor' and d['broader'] == ['Medical Education'] and d['narrower'] == []
-    assert d['scope_note'] == 'Formal instruction in nursing.' and d['added'] == '3/5/1980'
-    s = ss.parse_eric_thesaurus('Machine Learning', ERIC_SYNONYM)
-    assert s['status'] == 'synonym' and s['use'] == ['Artificial Intelligence']
-    assert ss.parse_eric_thesaurus('Foo', ERIC_ABSENT)['status'] == 'not found'
 
 
 # ---------------------------------------------------------------- commands with stand-ins for the network
@@ -422,11 +401,11 @@ def test_known_lines_batches_dois_and_lists_title_phrases(tmp_path, monkeypatch)
 
 
 def test_complete_known_takes_doi_and_title_from_pubmed(monkeypatch):
-    rows = [{'id': '111', 'set': '', 'route': '', 'label': ''}, {'id': 'EJ123', 'set': '', 'route': '', 'label': ''}]
+    rows = [{'id': '111', 'set': '', 'route': '', 'label': ''}, {'id': 'W123', 'set': '', 'route': '', 'label': ''}]
     monkeypatch.setattr(ss, 'efetch', lambda p: [{'pmid': '111', 'doi': '10.5555/x', 'title': 'From PubMed'}])
     ss.complete_known(rows)
     assert rows[0]['doi'] == '10.5555/x' and rows[0]['title'] == 'From PubMed'
-    assert rows[1]['title'] == '' and 'pmid' not in rows[1]
+    assert rows[1]['title'] == '' and rows[1]['pmid'] == ''       # an OpenAlex ID is not looked up
 
 
 def test_complete_known_asks_crossref_for_a_doi_pubmed_lacks(monkeypatch):
@@ -434,47 +413,70 @@ def test_complete_known_asks_crossref_for_a_doi_pubmed_lacks(monkeypatch):
     monkeypatch.setattr(ss, 'to_pmid', lambda i: '')
     monkeypatch.setattr(ss, 'efetch', lambda p: [])
     monkeypatch.setattr(ss, 'crossref_title', lambda doi: 'Title from Crossref' if doi == '10.5555/edu' else '')
-    ss.complete_known(rows, want_doi=False)
+    ss.complete_known(rows)
     assert rows[0]['title'] == 'Title from Crossref'
 
 
-# ---------------------------------------------------------------- ERIC by title
-def test_eric_known_matches_pmids_and_dois_by_title(tmp_path, monkeypatch):
-    known = tmp_path / 'k.csv'
-    known.write_text('id,set,route,label,title\n'
-                     '111,validation,citation,a,Artificial Intelligence in Nursing Education: a review\n'
-                     'EJ999,validation,citation,b,\n'
-                     '222,validation,citation,c,Machine learning curricula for physicians\n', encoding='utf-8')
+# ---------------------------------------------------------------- exports
+RIS = '''TY  - JOUR
+TI  - An AI competency framework for nurses in practice
+DO  - https://doi.org/10.5555/A
+ER  -
 
-    def fake_search(query, rows=0, fields='id,title', quiet=False):
-        if query.startswith('title:'):            # the lookup by title
-            if 'artificial' in query:
-                return {'numFound': 1, 'docs': [{'id': 'EJ111', 'title': 'Artificial Intelligence in Nursing '
-                                                                        'Education: A Review'}]}
-            return {'numFound': 0, 'docs': []}
-        ids = [x for x in ('EJ111', 'EJ999') if f'id:{x}' in query]
-        if query.startswith('('):                  # the strategy AND the IDs: it retrieves EJ111 only
-            ids = [x for x in ids if x == 'EJ111']
-        return {'numFound': len(ids), 'docs': [{'id': x} for x in ids]}
-    monkeypatch.setattr(ss, 'eric_search', fake_search)
-    out = ss.cmd_eric(argparse.Namespace(query='"artificial intelligence"', known=str(known)))
-    rows = {r['id']: r for r in out['records']}
-    assert rows['111']['eric'] == 'EJ111' and rows['111']['retrieved']
-    assert rows['EJ999']['in_eric'] and not rows['EJ999']['retrieved']
-    assert rows['222']['eric'] == '' and not rows['222']['in_eric']
-    assert out['recall'].startswith('1/2')
+TY  - JOUR
+T1  - Teaching machine learning to medical residents
+ER  -
+'''
+WOS = '''FN Clarivate Analytics Web of Science
+VR 1.0
+PT J
+TI An AI competency framework for
+   nurses in practice
+DI 10.5555/a
+PM 111
+ER
+
+EF
+'''
+SCOPUS_CSV = 'Authors,Title,Year,DOI,PubMed ID\nX,"A curriculum for clinicians, with AI",2024,10.5555/C,\n'
+WOS_TSV = 'PT\tTI\tDI\tPM\nJ\tTeaching machine learning to medical residents\t\t222\n'
 
 
-def test_eric_title_match_refuses_an_older_record_that_only_contains_the_words(monkeypatch):
-    older = {'numFound': 1, 'docs': [{'id': 'ED044613', 'title': 'Training and Continuing Education; A Handbook '
-                                                                'for Health Care Institutions.'}]}
-    monkeypatch.setattr(ss, 'eric_search', lambda *a, **k: older)
-    assert ss.eric_id_by_title('Training and Education for AI in Health Care') == ''
+def test_parse_export_reads_ris_wos_csv_tsv_and_pmid_lists():
+    ris = ss.parse_export(RIS)
+    assert ris == [{'title': 'An AI competency framework for nurses in practice', 'doi': '10.5555/a', 'pmid': ''},
+                   {'title': 'Teaching machine learning to medical residents', 'doi': '', 'pmid': ''}]
+    wos = ss.parse_export(WOS)
+    assert wos == [{'title': 'An AI competency framework for nurses in practice', 'doi': '10.5555/a',
+                    'pmid': '111'}]
+    assert ss.parse_export(SCOPUS_CSV)[0]['doi'] == '10.5555/c'
+    assert ss.parse_export(WOS_TSV)[0]['pmid'] == '222'
+    assert ss.parse_export('111\n222\n') == [{'title': '', 'doi': '', 'pmid': '111'},
+                                             {'title': '', 'doi': '', 'pmid': '222'}]
+    with pytest.raises(ss.Refused):
+        ss.parse_export('Authors,Year\nX,2024\n', 'bad.csv')
 
 
-def test_eric_title_match_reads_html_entities(monkeypatch):
-    same = {'numFound': 1, 'docs': [{'id': 'EJ1494074', 'title': 'Investigating Preservice STEM Teachers&apos; AI '
-                                                                 'Literacy and Self-Efficacy Beliefs'}]}
-    monkeypatch.setattr(ss, 'eric_search', lambda *a, **k: same)
-    assert ss.eric_id_by_title('Investigating Preservice STEM Teachers’ AI Literacy and Self-Efficacy Beliefs') \
-        == 'EJ1494074'
+def test_compare_exports_matches_by_doi_pmid_or_title():
+    exports = {'Embase': ss.parse_export(RIS), 'WoS': ss.parse_export(WOS) + ss.parse_export(WOS_TSV),
+               'Scopus': ss.parse_export(SCOPUS_CSV)}
+    known = [{'id': '111', 'set': 'validation', 'route': 'r', 'label': '', 'doi': '', 'pmid': '111', 'title': ''},
+             {'id': '10.5555/z', 'set': 'validation', 'route': 'r', 'label': '', 'doi': '10.5555/z', 'pmid': '',
+              'title': ''}]
+    rows, overlap, union, rows_known = ss.compare_exports(exports, known)
+    by = {r['database']: r for r in rows}
+    assert union == 3                                  # the framework, the residents paper, the curriculum
+    assert by['Embase']['unique'] == 0 and by['Scopus']['unique'] == 1 and by['WoS']['unique'] == 0
+    assert by['WoS']['known'].startswith('1/2') and by['Embase']['known'].startswith('1/2')
+    assert by['Scopus']['known'].startswith('0/2')
+    assert {o['database']: o['WoS'] for o in overlap}['Embase'] == 2   # matched by DOI, then by title
+    assert rows_known[0]['databases'] == ['Embase', 'WoS'] and rows_known[1]['databases'] == []
+
+
+def test_exports_command_takes_name_file_pairs(tmp_path, monkeypatch):
+    (tmp_path / 'e.ris').write_text(RIS, encoding='utf-8')
+    monkeypatch.setattr(ss, 'efetch', lambda p: pytest.fail('no PubMed lookup without PMID-only records'))
+    out = ss.cmd_exports(argparse.Namespace(exports=[f'Embase={tmp_path / "e.ris"}'], known=None, set=None))
+    assert out['distinct'] == 2
+    with pytest.raises(ss.Refused):
+        ss.cmd_exports(argparse.Namespace(exports=['embase.ris'], known=None, set=None))

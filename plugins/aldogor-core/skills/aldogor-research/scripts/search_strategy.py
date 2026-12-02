@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build and review the PubMed and ERIC search strategies of a review, with every number from an execution.
+"""Build and review the search strategies of a review, with every number from an execution: PubMed run here,
+the other databases translated, and their exports compared.
 
 The strategy lives in a plain text file, one named line per concept block and one line that combines them:
 
@@ -13,7 +14,7 @@ The strategy lives in a plain text file, one named line per concept block and on
 A block is a list of elements joined by OR at its top level; `unique`, `split` and `recall --no-headings`
 work on those elements.
 
-Subcommands (PubMed through NCBI E-utilities, ERIC through its public API)
+Subcommands (PubMed through NCBI E-utilities)
     run QUERY | --strategy FILE      count, PubMed's query translation and its warnings: a quoted phrase or
                                      heading that PubMed did not find, a proximity search that PubMed turned
                                      into a phrase search (it does so silently when the phrase is truncated);
@@ -53,14 +54,15 @@ Subcommands (PubMed through NCBI E-utilities, ERIC through its public API)
     known-lines --known CSV          the known-records lines for the same platforms: DOIs in batches for
                                      Embase, Web of Science and Scopus, title phrases of a random sample for
                                      EBSCOhost, which has no DOI field in the method's table
-    eric QUERY [--known CSV]         ERIC count, and which known records the query retrieves; records given by
-                                     PMID or DOI are found in ERIC by their title
-    eric-thesaurus TERM...           each term in the ERIC Thesaurus: descriptor, synonym of which descriptor,
-                                     or absent; scope note, broader and narrower terms, date added
+    exports NAME=FILE... [--known CSV]
+                                     the final result set of each database as exported from its platform (RIS,
+                                     CSV or tab-delimited with a header, Web of Science plain text, or a list of
+                                     PMIDs): distinct and unique records per database, the records each pair
+                                     shares, and the known records each database retrieved
 
-The known-records CSV has a header with the columns id (a PMID, a DOI or an ERIC ID), set (for example gate,
-development, validation), route (how the record was found) and label (free text); optional doi and title
-columns save the PubMed lookups of `known-lines` and `eric`.
+The known-records CSV has a header with the columns id (a PMID or a DOI), set (for example gate, development,
+validation), route (how the record was found) and label (free text); optional doi and title columns save the
+lookups of `known-lines` and `exports`.
 
 Global options, before the subcommand: --json prints one JSON object on standard output and the messages on
 standard error; --log FILE appends every query sent, with its date, count and translation, to a JSONL file,
@@ -69,8 +71,8 @@ Exit codes: 0 done, 2 refused (usage, an unreadable strategy or CSV), 3 a source
 
 Network etiquette: an honest User-Agent and tool name, no e-mail address sent; at most three requests a
 second to NCBI (ten with a free NCBI API key in the environment variable NCBI_API_KEY, sent only to NCBI and
-never printed), one a second to NLM's MeSH, to ERIC and to Crossref (titles of known records PubMed does not
-hold); up to two retries after a 429 or 5xx answer. ESearch returns at
+never printed), one a second to NLM's MeSH and to Crossref (titles of known records PubMed does not hold); up
+to two retries after a 429 or 5xx answer. ESearch returns at
 most 9,999 PMIDs per query: larger sets are split by entry date ([crdt]) until each part fits.
 
 Requirements: Python 3.10 or later and requests (python -m pip install requests). The script does not import
@@ -87,6 +89,7 @@ import os
 import random
 import re
 import sys
+import io
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -100,8 +103,6 @@ except ImportError:
 JSON = False        # set by --json
 LOG = None          # set by --log: path of the JSONL query log
 EUTILS = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
-ERIC_API = 'https://api.ies.ed.gov/eric/'
-ERIC_THESAURUS = 'https://eric.ed.gov/'
 CROSSREF = 'https://api.crossref.org/works/'
 UA = {'User-Agent': 'aldogor-research search_strategy.py (literature search for a systematic review)'}
 TOOL = 'aldogor-research'
@@ -326,7 +327,6 @@ class Throttle:
 
 NCBI_KEY = os.environ.get('NCBI_API_KEY', '').strip()
 T_NCBI = Throttle(0.11 if NCBI_KEY else 0.35)
-T_ERIC = Throttle(1.0)
 T_CROSSREF = Throttle(1.0)
 
 
@@ -559,22 +559,17 @@ def losing_blocks(lines, final, missed):
     return out
 
 
-ERIC_ID = re.compile(r'^E[DJ]\d+$', re.I)
-
-
-def complete_known(rows, want_doi=True):
-    """Fill each known record's doi and title from the CSV's own doi and title columns, or else from PubMed
-    (PMIDs, and DOIs that PubMed holds). Other identifiers (ERIC, OpenAlex) are not looked up; a record PubMed
-    does not hold keeps what the CSV gives, possibly nothing."""
+def complete_known(rows):
+    """Fill each known record's doi, pmid and title from the CSV's own columns, or else from PubMed (PMIDs, and
+    DOIs that PubMed holds) and, for the title of a DOI PubMed lacks, from Crossref. Other identifiers
+    (OpenAlex) are not looked up; such a record keeps what the CSV gives, possibly nothing."""
     for r in rows:
-        rid = r['id'].lower().removeprefix('https://doi.org/')
-        r['doi'] = (r.get('doi') or '').strip().lower().removeprefix('https://doi.org/') or \
-            (rid if DOI.match(rid) else '')
+        r['doi'] = clean_doi(r.get('doi')) or clean_doi(r['id'])
+        r['pmid'] = r['id'] if r['id'].isdigit() else re.sub(r'\D', '', r.get('pmid') or '')
         r['title'] = (r.get('title') or '').strip()
-    need = [r for r in rows if (r['id'].isdigit() or DOI.match(r['id'].lower().removeprefix('https://doi.org/')))
-            and (not r['title'] or (want_doi and not r['doi']))]
+    need = [r for r in rows if (r['id'].isdigit() or clean_doi(r['id'])) and not (r['title'] and r['doi'])]
     for r in need:
-        r['pmid'] = to_pmid(r['id'])
+        r['pmid'] = r['pmid'] or to_pmid(r['id'])
     fetched = {x['pmid']: x for x in efetch(dict.fromkeys(r['pmid'] for r in need if r['pmid']))} if need else {}
     for r in need:
         rec = fetched.get(r['pmid'], {})
@@ -698,79 +693,162 @@ def esearch_quiet_db(query, db):
     return {'count': int(res.get('count', 0)), 'ids': res.get('idlist', [])}
 
 
-# ====================================================================== ERIC
-def eric_search(query, rows=0, fields='id,title', quiet=False):
-    """An ERIC API search; logged with --log unless `quiet` (lookups of known records are not queries of the
-    strategy)."""
-    r = request('GET', ERIC_API, T_ERIC, params={'search': query, 'rows': rows, 'fields': fields,
-                                                'format': 'json'})
-    if not r.ok:
-        raise Unreachable(f'ERIC answered HTTP {r.status_code}: {r.text[:200]}')
-    res = r.json()['response']
-    if not quiet:
-        log({'db': 'eric', 'query': query, 'count': res['numFound']})
-    return res
-
-
-def eric_words(title):
-    """A title as lower-case ASCII words: HTML entities decoded (ERIC writes &apos;), accents removed and
-    punctuation turned into spaces."""
+# ====================================================================== exports
+# The final result set of each database, exported from the platform, compared on the known records and across
+# databases. Records are the same when they share a DOI, a PMID or a title key.
+def title_words(title):
+    """A title as lower-case ASCII words: HTML entities decoded, accents removed, punctuation as spaces."""
     t = unicodedata.normalize('NFKD', html.unescape(title or '')).encode('ascii', 'ignore').decode().lower()
     return re.sub(r'[^a-z0-9 ]', ' ', t).split()
 
 
-def long_words(title, n=8):
-    """The first n words longer than three letters of a title."""
-    return [w for w in eric_words(title) if len(w) > 3][:n]
+def title_key(title):
+    """The words of a title joined, as a matching key; '' for titles of fewer than four words, which would
+    match unrelated records."""
+    words = title_words(title)
+    return ' '.join(words) if len(words) >= 4 else ''
 
 
-def eric_id_by_title(title):
-    """The ERIC ID of the record whose title matches `title` both ways: each holds the first eight words longer
-    than three letters of the other. One way only, a short title matches older records that merely contain
-    its words. '' when ERIC has none, or when the title has fewer than three such words to match on."""
-    words = long_words(title)
-    if len(words) < 3:
-        return ''
-    docs = eric_search(' AND '.join(f'title:{w}' for w in words), rows=5, fields='id,title', quiet=True)['docs']
-    mine = set(eric_words(title))
-    hit = [d for d in docs if set(eric_words(d.get('title', ''))) >= set(words)
-           and mine >= set(long_words(d.get('title', '')))]
-    return hit[0]['id'] if hit else ''
+def clean_doi(value):
+    """A DOI in lower case without its resolver prefix; '' when the value is not a DOI."""
+    d = (value or '').strip().lower()
+    for prefix in ('https://doi.org/', 'http://doi.org/', 'https://dx.doi.org/', 'http://dx.doi.org/', 'doi:'):
+        d = d.removeprefix(prefix)
+    return d.strip() if DOI.match(d.strip()) else ''
 
 
-def page_text(content):
-    """Text of an HTML page as '|'-separated pieces."""
-    t = re.sub(r'(?s)<script.*?</script>|<style.*?</style>', ' ', content)
-    s = html.unescape(re.sub(r'<[^>]+>', '|', t))
-    return re.sub(r'\s*\|[\s|]*', '|', s)
+RIS_TAG = re.compile(r'^([A-Z][A-Z0-9])  -(?: (.*))?$')      # RIS: 'TI  - text'
+WOS_TAG = re.compile(r'^([A-Z][A-Z0-9]) (.*)$')              # Web of Science plain text: 'TI text'
+COLUMNS = {'title': ('title', 'article title', 'document title', 'ti', 't1'),
+           'doi': ('doi', 'di', 'do'), 'pmid': ('pubmed id', 'pmid', 'pm')}
 
 
-def parse_eric_thesaurus(term, content):
-    """An ERIC Thesaurus page (eric.ed.gov/?ti=TERM) as a dict."""
-    s = page_text(content)
-    if 'Could not find specified thesaurus entry' in s or 'Thesaurus entry not found' in s:
-        return {'term': term, 'status': 'not found'}
-    pieces = s.split('|')
+def tagged_records(lines, pattern, tags):
+    """Records of a tagged export (RIS, Web of Science plain text): the first value of each tag, continuation
+    lines joined to it; a record ends at the tag ER."""
+    out, rec, last = [], {}, None
+    for line in lines:
+        if line.strip() == 'ER' or line.startswith('ER '):
+            out.append(rec)
+            rec, last = {}, None
+            continue
+        m = pattern.match(line)
+        if m:
+            last = m.group(1)
+            if last not in rec:
+                rec[last] = (m.group(2) or '').strip()
+            else:
+                last = None
+        elif last and line.startswith(' ') and line.strip():
+            rec[last] += ' ' + line.strip()
+    if rec:
+        out.append(rec)
+    return [{'title': next((r[t] for t in tags['title'] if r.get(t)), ''),
+             'doi': clean_doi(next((r[t] for t in tags['doi'] if r.get(t)), '')),
+             'pmid': re.sub(r'\D', '', next((r[t] for t in tags['pmid'] if r.get(t)), ''))} for r in out if r]
 
-    def after(marker, stops):
-        if marker not in pieces:
-            return []
-        out = []
-        for p in pieces[pieces.index(marker) + 1:]:
-            if p in stops or p.startswith('Added to ERIC'):
-                break
-            if p != 'N/A':
-                out.append(p)
-        return out
-    stops = {'Broader Terms', 'Narrower Terms', 'Related Terms', 'Use this term instead of', 'Category:',
-             'Search collection using this descriptor', 'Privacy', 'Scope Note:'}
-    added = next((p.split(':', 1)[1].strip() for p in pieces if p.startswith('Added to ERIC')), '')
-    use = after('Instead of this term use:', stops)
-    if use:
-        return {'term': term, 'status': 'synonym', 'use': use, 'added': added}
-    return {'term': term, 'status': 'descriptor', 'scope_note': ' '.join(after('Scope Note:', stops)),
-            'broader': after('Broader Terms', stops), 'narrower': after('Narrower Terms', stops),
-            'used_for': after('Use this term instead of', stops), 'added': added}
+
+def parse_export(text, name=''):
+    """Records of an export as dicts with title, doi and pmid ('' when absent). Recognises RIS, Web of Science
+    plain text, CSV or tab-delimited text with a header row, and a list of PMIDs, one per line."""
+    lines = text.splitlines()
+    body = [line for line in lines if line.strip()]
+    if not body:
+        return []
+    if all(line.strip().isdigit() for line in body):
+        return [{'title': '', 'doi': '', 'pmid': line.strip()} for line in body]
+    if any(RIS_TAG.match(line) for line in body[:30]):
+        return tagged_records(lines, RIS_TAG, {'title': ('TI', 'T1'), 'doi': ('DO',), 'pmid': ()})
+    if body[0].startswith(('FN ', 'VR ', 'PT ')):
+        return tagged_records(lines, WOS_TAG, {'title': ('TI',), 'doi': ('DI',), 'pmid': ('PM',)})
+    rows = list(csv.DictReader(io.StringIO(text), delimiter='\t' if '\t' in body[0] else ','))
+    if not rows:
+        return []
+    header = {k.strip().lower(): k for k in rows[0] if k}
+    col = {key: next((header[c] for c in names if c in header), None) for key, names in COLUMNS.items()}
+    if not col['title'] and not col['doi']:
+        raise Refused(f'{name}: no title or DOI column among ' + ', '.join(header))
+    return [{'title': (r.get(col['title']) or '').strip() if col['title'] else '',
+             'doi': clean_doi(r.get(col['doi'])) if col['doi'] else '',
+             'pmid': re.sub(r'\D', '', r.get(col['pmid']) or '') if col['pmid'] else ''} for r in rows]
+
+
+def read_export(path):
+    try:
+        with open(path, encoding='utf-8-sig', errors='replace') as f:
+            return parse_export(f.read(), path)
+    except OSError as e:
+        raise Refused(f'cannot read {path}: {e}')
+
+
+def record_keys(r):
+    """The matching keys of a record: its DOI, PMID and title key, those it has."""
+    keys = []
+    if r.get('doi'):
+        keys.append('doi:' + r['doi'])
+    if r.get('pmid'):
+        keys.append('pmid:' + r['pmid'])
+    if title_key(r.get('title', '')):
+        keys.append('title:' + title_key(r['title']))
+    return keys
+
+
+class Clusters:
+    """Records grouped as one when they share any key (union-find over the keys)."""
+
+    def __init__(self):
+        self.parent, self.owner = [], {}
+
+    def find(self, i):
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
+        return i
+
+    def add(self, keys):
+        """A new record with these keys; its cluster joins every cluster that already holds one of them."""
+        cid = len(self.parent)
+        self.parent.append(cid)
+        for k in keys:
+            if k in self.owner:
+                self.parent[self.find(self.owner[k])] = self.find(cid)
+            else:
+                self.owner[k] = cid
+        return cid
+
+    def of(self, keys):
+        """The cluster holding any of these keys, or None."""
+        return next((self.find(self.owner[k]) for k in keys if k in self.owner), None)
+
+
+def compare_exports(exports, known):
+    """{database: records} and the known records as (per-database rows, overlap, union size, known rows)."""
+    clusters, members = Clusters(), []
+    for db, recs in exports.items():
+        for r in recs:
+            keys = record_keys(r)
+            members.append((db, clusters.add(keys) if keys else None))
+    held = collections.defaultdict(set)              # cluster -> databases that hold it
+    for db, cid in members:
+        if cid is not None:
+            held[clusters.find(cid)].add(db)
+    rows_known = []
+    for k in known:
+        cid = clusters.of(record_keys(k))
+        rows_known.append({**k, 'databases': sorted(held.get(cid, set())) if cid is not None else []})
+    rows = []
+    for db, recs in exports.items():
+        mine = {c for c, dbs in held.items() if db in dbs}
+        found = [k for k in rows_known if db in k['databases']]
+        rows.append({'database': db, 'records': len(recs),
+                     'no_identifier': sum(1 for d, c in members if d == db and c is None),
+                     'distinct': len(mine), 'unique': sum(1 for c in mine if held[c] == {db}),
+                     'known': share(len(found), len(known)),
+                     'known_unique': sum(1 for k in found if k['databases'] == [db])})
+    names = list(exports)
+    overlap = [{'database': a, **{b: sum(1 for dbs in held.values() if a in dbs and b in dbs) for b in names}}
+               for a in names]
+    return rows, overlap, len(held), rows_known
 
 
 # ====================================================================== translation
@@ -1282,52 +1360,37 @@ def cmd_recall(a):
     return {'summary': summary, 'records': rows, 'no_headings': a.no_headings}
 
 
-def cmd_eric(a):
-    res = eric_search(a.query)
-    out = {'count': res['numFound'], 'date': str(datetime.date.today())}
-    say(f'ERIC: {res["numFound"]} records ({datetime.date.today()})')
-    if a.known:
-        rows = read_known(a.known)
-        # Known records given by PMID or DOI are looked for in ERIC by their title (from the CSV, else PubMed)
-        complete_known(rows, want_doi=False)
-        for r in rows:
-            r['eric'] = r['id'].upper() if ERIC_ID.match(r['id']) else eric_id_by_title(r['title'])
-        ids = [r['eric'] for r in rows if r['eric']]
-        found = set()
-        for i in range(0, len(ids), 50):
-            q = f'({a.query}) AND (' + ' OR '.join(f'id:{x}' for x in ids[i:i + 50]) + ')'
-            found.update(d['id'] for d in eric_search(q, rows=100)['docs'])
-        present = set()
-        for i in range(0, len(ids), 50):
-            q = ' OR '.join(f'id:{x}' for x in ids[i:i + 50])
-            present.update(d['id'] for d in eric_search(q, rows=100)['docs'])
-        for r in rows:
-            r['in_eric'] = bool(r['eric']) and r['eric'] in present
-            r['retrieved'] = bool(r['eric']) and r['eric'] in found
-        counted = [r for r in rows if r['in_eric']]
-        out['recall'] = share(sum(r['retrieved'] for r in counted), len(counted))
-        untitled = [r['id'] for r in rows if not r['eric'] and not r['title']]
-        say(f'Known records in ERIC retrieved: {out["recall"]}; known records not found in ERIC (by ERIC ID, or '
-            f'by title for PMIDs and DOIs): {len(rows) - len(counted)}'
-            + (f', of which without a title to look for, from the CSV, PubMed or Crossref: {", ".join(untitled)}'
-               if untitled else ''))
-        print_table([r for r in rows if r['in_eric']], ['id', 'eric', 'set', 'route', 'retrieved', 'label'])
-        out['records'] = [{k: r.get(k, '') for k in ('id', 'eric', 'set', 'route', 'label', 'title', 'in_eric',
-                                                     'retrieved')} for r in rows]
-    return out
-
-
-def cmd_eric_thesaurus(a):
-    out = []
-    for term in a.terms:
-        r = request('GET', ERIC_THESAURUS, T_ERIC, params={'ti': term})
-        if not r.ok:
-            raise Unreachable(f'ERIC Thesaurus answered HTTP {r.status_code}')
-        out.append(parse_eric_thesaurus(term, r.text))
-    print_table([{**x, 'use': '; '.join(x.get('use', [])), 'broader': '; '.join(x.get('broader', [])),
-                  'narrower': '; '.join(x.get('narrower', []))} for x in out],
-                ['term', 'status', 'use', 'broader', 'narrower', 'added'])
-    return {'terms': out}
+def cmd_exports(a):
+    exports = collections.OrderedDict()
+    for item in a.exports:
+        name, sep, path = item.partition('=')
+        if not sep or not name or not path:
+            raise Refused(f'{item}: give each export as NAME=FILE, for example Embase=embase.ris')
+        exports[name] = read_export(path)
+    # Records given by PMID only (a PubMed list, rows without DOI or title) take them from PubMed
+    lacking = [r for recs in exports.values() for r in recs if r['pmid'] and not (r['doi'] and r['title'])]
+    if lacking:
+        fetched = {x['pmid']: x for x in efetch(dict.fromkeys(r['pmid'] for r in lacking))}
+        for r in lacking:
+            r['doi'] = r['doi'] or fetched.get(r['pmid'], {}).get('doi', '')
+            r['title'] = r['title'] or fetched.get(r['pmid'], {}).get('title', '')
+    known = read_known(a.known) if a.known else []
+    if a.set:
+        known = [r for r in known if r['set'] in a.set]
+    complete_known(known)
+    rows, overlap, union, rows_known = compare_exports(exports, known)
+    say(f'Exports compared ({datetime.date.today()}): {union} distinct records across {len(exports)} databases '
+        '(the same record when DOI, PMID or title match)')
+    print_table(rows, ['database', 'records', 'no_identifier', 'distinct', 'unique', 'known', 'known_unique'])
+    say('\nRecords shared by each pair of databases:')
+    print_table(overlap, ['database'] + list(exports))
+    if known:
+        say('\nKnown records and the exports that hold them (a known record absent from a database counts as not '
+            'retrieved here; the known-records line run on the platform tells absence from a miss):')
+        print_table([{**k, 'databases': ', '.join(k['databases']) or 'none'} for k in rows_known],
+                    ['id', 'set', 'route', 'databases'])
+    return {'databases': rows, 'overlap': overlap, 'distinct': union,
+            'known': [{k: r.get(k) for k in ('id', 'set', 'route', 'label', 'databases')} for r in rows_known]}
 
 
 def main(argv=None):
@@ -1427,19 +1490,17 @@ def main(argv=None):
     s.add_argument('--seed', type=int, default=1)
     s.add_argument('--out', help='write the lines to this UTF-8 file')
 
-    s = sub.add_parser('eric', help='ERIC count and known records retrieved')
-    s.add_argument('query')
-    s.add_argument('--known')
-
-    s = sub.add_parser('eric-thesaurus', help='look terms up in the ERIC Thesaurus')
-    s.add_argument('terms', nargs='+')
+    s = sub.add_parser('exports', help='exports of the databases compared, with the known records they hold')
+    s.add_argument('exports', nargs='+', metavar='NAME=FILE')
+    s.add_argument('--known', help='the known-records CSV')
+    s.add_argument('--set', action='append', help='only the known records of this set (repeatable)')
 
     a = p.parse_args(argv)
     JSON, LOG = a.json, a.log
     commands = {'run': cmd_run, 'fetch': cmd_fetch, 'background': cmd_background, 'freq': cmd_freq,
                 'mesh': cmd_mesh, 'unique': cmd_unique, 'joint': cmd_joint, 'split': cmd_split,
                 'recall': cmd_recall, 'control': cmd_control, 'translate': cmd_translate,
-                'known-lines': cmd_known_lines, 'eric': cmd_eric, 'eric-thesaurus': cmd_eric_thesaurus}
+                'known-lines': cmd_known_lines, 'exports': cmd_exports}
     try:
         result = commands[a.command](a)
     except Refused as e:
