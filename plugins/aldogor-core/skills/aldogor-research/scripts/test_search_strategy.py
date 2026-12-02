@@ -470,3 +470,11 @@ def test_eric_title_match_refuses_an_older_record_that_only_contains_the_words(m
                                                                 'for Health Care Institutions.'}]}
     monkeypatch.setattr(ss, 'eric_search', lambda *a, **k: older)
     assert ss.eric_id_by_title('Training and Education for AI in Health Care') == ''
+
+
+def test_eric_title_match_reads_html_entities(monkeypatch):
+    same = {'numFound': 1, 'docs': [{'id': 'EJ1494074', 'title': 'Investigating Preservice STEM Teachers&apos; AI '
+                                                                 'Literacy and Self-Efficacy Beliefs'}]}
+    monkeypatch.setattr(ss, 'eric_search', lambda *a, **k: same)
+    assert ss.eric_id_by_title('Investigating Preservice STEM Teachers’ AI Literacy and Self-Efficacy Beliefs') \
+        == 'EJ1494074'

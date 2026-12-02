@@ -713,8 +713,9 @@ def eric_search(query, rows=0, fields='id,title', quiet=False):
 
 
 def eric_words(title):
-    """A title as lower-case ASCII words, accents removed and punctuation turned into spaces."""
-    t = unicodedata.normalize('NFKD', title or '').encode('ascii', 'ignore').decode().lower()
+    """A title as lower-case ASCII words: HTML entities decoded (ERIC writes &apos;), accents removed and
+    punctuation turned into spaces."""
+    t = unicodedata.normalize('NFKD', html.unescape(title or '')).encode('ascii', 'ignore').decode().lower()
     return re.sub(r'[^a-z0-9 ]', ' ', t).split()
 
 
@@ -1332,10 +1333,13 @@ def cmd_eric_thesaurus(a):
 def main(argv=None):
     global JSON, LOG
     # A Windows console encodes in cp1252, which has no character for many titles (non-breaking hyphens,
-    # Greek letters): print what it cannot encode as '?' instead of stopping.
+    # Greek letters): print what it cannot encode as '?' instead of stopping. Output redirected to a file is
+    # written in UTF-8, which Windows would otherwise also write in cp1252.
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(errors='replace')
+            if not stream.isatty():
+                stream.reconfigure(encoding='utf-8')
     p = argparse.ArgumentParser(prog='search_strategy.py', description=__doc__.split('\n\n')[0])
     p.add_argument('--json', action='store_true', help='one JSON object on standard output')
     p.add_argument('--log', help='append every executed query to this JSONL file')
