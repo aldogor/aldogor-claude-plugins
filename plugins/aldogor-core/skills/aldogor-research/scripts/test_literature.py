@@ -41,6 +41,7 @@ def test_key_skips_english_and_italian_stop_words():
 
 def test_key_folds_accents_and_drops_non_letters():
     assert lit.make_citekey(meta(family='Plöderl'), set()) == 'ploderl2021interplay'
+    assert lit.make_citekey(meta(family='Maaß'), set()) == 'maass2021interplay'
     assert lit.make_citekey(meta(family="O'Brien-Smith"), set()) == 'obriensmith2021interplay'
 
 
@@ -618,6 +619,9 @@ def test_surname_year_keys():
     assert lit.make_surname_year(meta(family='Abi-Jaoude'), set()) == 'Abi-Jaoude_2021'
     assert lit.make_surname_year(meta(family="O'Brien"), set()) == 'OBrien_2021'
     assert lit.make_surname_year(meta(family='Plöderl'), set()) == 'Ploderl_2021'
+    assert lit.make_surname_year(meta(family='Maaß'), set()) == 'Maass_2021'
+    assert lit.make_surname_year(meta(family='Søndergaard'), set()) == 'Sondergaard_2021'
+    assert lit.make_surname_year(meta(family='Łukasik'), set()) == 'Lukasik_2021'
     assert lit.make_surname_year(meta(year=None), set()) == 'Alonzo_nd'
 
 
@@ -750,6 +754,20 @@ def test_openalex_key_goes_to_openalex_only_and_never_into_the_output(tmp_path, 
     assert all(query(u)['api_key'] == [KEY] and 'mailto' not in query(u) for u in to_openalex)
     assert all(KEY not in u and KEY not in str(h) for u, h in calls if 'api.openalex.org' not in u)
     assert KEY not in captured.out + captured.err
+
+
+def test_europepmc_joins_the_medline_and_pmc_records_of_one_work(monkeypatch):
+    """Europe PMC answers a DOI with its MEDLINE record (PMID, no PMCID) and its PMC record (PMCID, no PMID and,
+    as Europe PMC serves it, no DOI field): both identifiers reach the result, and a record of another DOI in
+    the answer gives nothing."""
+    doi = '10.5555/delta.2024'
+    fake_network(monkeypatch, [('ebi.ac.uk/europepmc', Answer(body={'resultList': {'result': [
+        {'source': 'MED', 'doi': doi, 'pmid': '55550001', 'title': 'A fictitious point of view'},
+        {'source': 'PMC', 'pmcid': 'PMC5550001', 'license': 'cc by-nc'},
+        {'source': 'MED', 'doi': '10.5555/other.2024', 'pmid': '55550002', 'abstractText': 'Another work.'}]}}))])
+    rec = lit.europepmc(doi)
+    assert (rec['pmid'], rec['pmcid'], rec['license']) == ('55550001', 'PMC5550001', 'cc by-nc')
+    assert 'abstractText' not in rec
 
 
 def test_openalex_without_a_key_is_called_keyless(monkeypatch):

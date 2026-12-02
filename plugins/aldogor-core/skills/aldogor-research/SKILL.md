@@ -1,7 +1,7 @@
 ---
 name: aldogor-research
 description: >-
-  Literature grounding, source selection and citation verification for public health research (PubMed, OpenAlex, Crossref). Use when the user says "aldogor-research", "verifica citazioni", "cerca letteratura", "grounding", asks to find, select or verify sources, check a bibliography, run a search or a screening, or before delivering any document that cites sources.
+  Literature grounding, source selection and citation verification for public health research (PubMed, OpenAlex, Crossref). Use when the user says "aldogor-research", "verifica citazioni", "cerca letteratura", "grounding", asks to find, select or verify sources, check a bibliography, build or review the search strategy of a systematic or scoping review ("stringa di ricerca", "search string", "PRESS", "PRISMA-S"), run a search or a screening, or before delivering any document that cites sources.
 ---
 
 # Aldogor-research
@@ -49,6 +49,10 @@ A citation of a law, a decree, an EU act or a Piedmont regional act is checked o
 ## The project's literature folder
 
 In Claude Code, the sources a project cites live in its literature folder: `bibliography.json`, tracked by git, is the record, a CSL JSON array that Pandoc reads as it is, with where the project uses each work in `custom.cited_in`; each work's PDF and Markdown text stay local, named by its key. `scripts/literature.py` adds, retrieves, checks and lists them, as [references/literature.md](references/literature.md) describes. Claude reads a source through its `<key>.md`, whose header says whether it holds the full text, the abstract, the summary or the metadata.
+
+## Search strategies (systematic and scoping reviews)
+
+When the task is building a review's search strategy, reviewing an existing one, translating it to other databases or preparing it for PRESS peer review, follow [references/search-strategies.md](references/search-strategies.md): known records gathered by routes independent of the strategy's vocabulary, objective and conceptual harvest of terms, every heading looked up in its thesaurus, each term decided by reading the records only it brings, recall with its interval, and translations with the steps the user runs in subscription databases. The forms to fill are in [references/search-templates.md](references/search-templates.md).
 
 ## Screening mode (systematic and mapping reviews)
 

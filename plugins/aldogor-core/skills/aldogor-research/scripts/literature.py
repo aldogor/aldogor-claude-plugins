@@ -274,10 +274,22 @@ def find_doi(text):
     return clean_doi(m.group(0)) if m else None
 
 
+# Letters that Unicode decomposition leaves whole, written as their usual Latin spelling, so that a key keeps them
+# ('Maaß' becomes 'Maass', not 'Maa').
+LETTERS = str.maketrans({'ß': 'ss', 'ẞ': 'SS', 'æ': 'ae', 'Æ': 'Ae', 'œ': 'oe', 'Œ': 'Oe', 'ø': 'o', 'Ø': 'O',
+                         'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ð': 'd', 'Ð': 'D', 'þ': 'th', 'Þ': 'Th',
+                         'ı': 'i'})
+
+
+def fold_keep_case(s):
+    """ASCII-fold a string keeping its case: 'Plöderl' becomes 'Ploderl', 'Maaß' becomes 'Maass'."""
+    s = unicodedata.normalize('NFKD', (s or '').translate(LETTERS))
+    return ''.join(c for c in s if not unicodedata.combining(c))
+
+
 def fold(s):
     """ASCII-fold and lower-case a string (for keys and fuzzy matching): 'Plöderl' becomes 'ploderl'."""
-    s = unicodedata.normalize('NFKD', s or '')
-    return ''.join(c for c in s if not unicodedata.combining(c)).lower()
+    return fold_keep_case(s).lower()
 
 
 def tokens(s):
@@ -482,8 +494,15 @@ def crossref(doi):
 _EPMC = {}          # doi -> Europe PMC core record ({} when not found)
 
 
+EPMC_MERGED = ('pmid', 'pmcid', 'license', 'abstractText')   # fields one record of a work may lack
+
+
 def europepmc(doi):
-    """The Europe PMC core record of a DOI (PMID, PMCID, licence, abstract), or {}."""
+    """The Europe PMC core record of a DOI (PMID, PMCID, licence, abstract), or {}.
+    Europe PMC may hold one work twice, as its MEDLINE record (source MED, with the PMID and no PMCID) and as
+    its PMC record (source PMC, with the PMCID, no PMID and often no DOI field): the first record is completed
+    with the fields of EPMC_MERGED that the others carry, so that neither identifier is lost. The query asks
+    for the DOI, so a record without a DOI field is the same work; one with another DOI is skipped."""
     if doi not in _EPMC:
         q = urllib.parse.quote(f'DOI:"{doi}"')
         r = get(f'https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={q}&resultType=core&format=json',
@@ -491,7 +510,14 @@ def europepmc(doi):
         res = []
         if r is not None and r.ok and 'errCode' not in r.text:
             res = r.json().get('resultList', {}).get('result', [])
-        _EPMC[doi] = res[0] if res else {}
+        rec = dict(res[0]) if res else {}
+        for other in res[1:]:
+            if other.get('doi') and other['doi'].lower() != doi.lower():
+                continue                                                 # another work: nothing to take
+            for field in EPMC_MERGED:
+                if other.get(field) and not rec.get(field):
+                    rec[field] = other[field]
+        _EPMC[doi] = rec
     return _EPMC[doi]
 
 
@@ -607,12 +633,6 @@ def make_citekey(meta, taken):
         n += 1
         key = f'{base}{chr(ord("a") + n - 1)}'
     return key
-
-
-def fold_keep_case(s):
-    """ASCII-fold a string keeping its case: 'Plöderl' becomes 'Ploderl'."""
-    s = unicodedata.normalize('NFKD', s or '')
-    return ''.join(c for c in s if not unicodedata.combining(c))
 
 
 def key_name(meta):
