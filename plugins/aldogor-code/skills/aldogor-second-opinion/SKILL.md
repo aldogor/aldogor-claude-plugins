@@ -12,7 +12,7 @@ argument-hint: "[gemini] [all] [what to look at]"
 | fable | the aldogor-second-opinion-fable agent, inside this session | nothing beyond this session's own provider | by default, and on Claude's initiative where the user's instructions call for it |
 | gemini | Antigravity CLI (`agy`, headless), on the user's Google AI plan, with the model the script sets as its default | the packet, to Google | when the user names it |
 
-A request that names no model goes to Fable by the quick path. A request that names Gemini, or asks for all of them, goes by the packet path, and Fable joins it when named or with "all". The words the user typed after the command name the reviewers and what to look at; without them, the subject is what the conversation is working on.
+A request that names no model goes to Fable by the quick path. A request that names Gemini, or asks for all of them, goes by the packet path, and Fable joins it when named or with "all". The words the user typed after the command name the reviewers and what to look at; without them, the subject is what the conversation is working on. Where Antigravity cannot be installed, as in a claude.ai chat, Gemini is reached through its web app: step 1 is skipped, and the approved packet goes out by `export` and its reply comes back by `import` (end of step 5).
 
 ## The mode
 
@@ -32,13 +32,14 @@ The helper is `scripts/second_opinion.py` in this skill's folder; it holds no ke
 
 ### 1. The tool
 
-Run `python scripts/second_opinion.py check`. A tool that is missing or signed out is reported with its install line. Installing and signing in are the user's steps, once, in their own terminal: `agy`, which opens the browser. A tool installed while the desktop app was open is found by Claude's sessions after the app restarts. When Gemini is unavailable, the user chooses whether to go ahead with fable in its place.
+Run `python scripts/second_opinion.py check`. A tool that is missing or signed out is reported with its install line. Installing and signing in are the user's steps, once, in their own terminal: `agy`, which opens the browser. A tool installed while the desktop app was open is found by Claude's sessions after the app restarts. When Gemini is unavailable, the user chooses between Fable in its place and Gemini's web app through `export`.
 
 ### 2. The packet
 
 `python scripts/second_opinion.py new <scratchpad> <slug>` creates the run folder in the session's scratchpad and prints its path. The run folder holds `packet/`, which is what the reviewers see and their working folder, and `out/`, which they never see. Into `packet/`:
 
 - `files/`: copies of the material, never the project's files themselves, and only what the review needs (the text, and what it cites or depends on). The script sends Gemini the whole packet as one message, with the text of every file in it, because Antigravity blocks the commands it would use to read files when it runs unattended; a Word, PowerPoint or PDF file therefore goes in as a Markdown extract, and an original that is not text stays out of the message and is reported as not sent. Personal data the review does not need (names of patients, colleagues, private addresses) is replaced in the copies by a role.
+- The size, for a packet that goes through Antigravity: it passes Gemini about 190 KB of a message and silently drops the rest, so the whole packet, prompt and context included, stays under that, and `run` refuses a larger one and names the files that would not arrive whole. A long document goes in as the sections the question touches, a log as its entries that bear on it, and supporting documents as extracts; when the material itself is larger, each section goes out as a run of its own with the same prompt and context. `--dry-run` gives the size before the approval.
 - `context.md`: who the material is for and what it must achieve; the genre and the register; what is settled and not to be reopened; and the user's writing rules that bear on the material, copied in full, since the reviewers read none of Claude's instructions.
 - `prompt.md`: the template of the mode from [references/prompts.md](references/prompts.md), filled in for this material and written in the language of the text.
 
@@ -52,7 +53,7 @@ Before any reviewer runs, write `out/own-view.md`: in review mode, Claude's find
 
 ### 5. The run
 
-Start `python scripts/second_opinion.py run <run>` in the background, since a long text takes minutes. The answer lands in `out/gemini.md` with its log next to it, and `out/run.json` records the status, the files left out of the message, and any packet file that changed during the run (Antigravity may write inside its working folder). An answer that says the reviewer could not see the material counts as a failed run, whatever its status. `--model gemini=<slug>` picks another Gemini model or thinking level (`agy models` lists them; a higher thinking level for a long protocol), and `--dry-run` prints the command without running it.
+Start `python scripts/second_opinion.py run <run>` in the background, since a long text takes minutes. The answer lands in `out/gemini.md` with its log next to it, and `out/run.json` records the status, the files left out of the message, and any packet file that changed during the run (Antigravity may write inside its working folder). An answer that quotes Antigravity's truncation marker is recorded as failed; any other answer that says the reviewer could not see the material counts as failed too, whatever its status. `--model gemini=<slug>` picks another Gemini model, whose slug carries its thinking level (`agy models` lists them; a higher thinking level for a long protocol), and `--dry-run` prints the command without running it.
 
 When Fable joins, launch the aldogor-second-opinion-fable agent at the same time with a brief that points to `packet/` (prompt.md, context.md, files/) and not to `out/`, and save its answer as `out/fable.md`.
 

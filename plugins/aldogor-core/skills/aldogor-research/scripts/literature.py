@@ -22,37 +22,14 @@ whose keys are mostly citation keys in the form author, year, first title word (
 that form for the works it adds. The files are rebuilt from the record with fetch, collect and md, so a clone
 that has only the record gets its open-access texts back.
 
-Subcommands (run from anywhere inside the project: the library is the literature/ or docs/literature/ folder
-holding bibliography.json, found from the working directory up to the repository root, or given with --lib)
-    add DOI [--key K] [--title T] [--cited-in T] [--note T] [--pdf PATH]
-                        add a work: metadata from Crossref, else Europe PMC, else doi.org (which answers
-                        for every registration agency: DataCite for Zenodo, figshare and arXiv, mEDRA),
-                        legal open-access full text or abstract, Markdown, new entry in the record. In a
-                        project without a library, the first add creates literature/ at the repository
-                        root and the .gitignore lines that keep its files local
-    fetch [KEY ...]     try the legal open-access sources again for works whose full text is not in the
-                        folder (in a fresh clone, every work with a DOI), writing the full text or the abstract
-    collect [--from DIR]
-                        file the PDFs downloaded by hand (default: the Downloads folder) under their keys
-    md [KEY ...] [--force]
-                        write <key>.md again from <key>.pdf; a work without a PDF gets a missing <key>.md
-                        from its summary or its metadata (fetch brings the abstract)
-    check [--fix]       the record and its agreement with the files; exit code 1 on problems; --fix first
-                        rewrites the record in the script's layout
-    list [KEY ...] [--csv PATH]
-                        each work with the text the folder holds for it; --csv writes the table for a
-                        spreadsheet, R or Python
-    convert             turn the older bibliography.csv into bibliography.json, once, with no network call
---json, before the subcommand, prints one JSON object on standard output; the messages go to standard error.
-Exit codes: 0 done, 1 check found problems, 2 refused (usage, a DOI or key that does not fit, no library, an
-unreadable record), 3 a source the command needs could not be reached.
-A work without a DOI (a report, a web page) is an entry written by hand (id, type, title, author, issued,
-publisher or container-title, URL, custom.summary); md then writes its Markdown from a PDF placed in the
-library as <key>.pdf. For LaTeX or Typst, pandoc bibliography.json -t biblatex -o references.bib writes a .bib.
+The commands (add, fetch, collect, md, check, list), their options and the exit codes are described by
+`literature.py --help` and in references/literature.md of the aldogor-research skill. The script runs from
+anywhere inside the project: the library is the literature/ or docs/literature/ folder holding
+bibliography.json, found from the working directory up to the repository root, or given with --lib.
 
 Retrieval rules:
-  - only legal free copies are fetched: the PMC open-access set, Europe PMC, the publisher and repository
-    copies that OpenAlex and Semantic Scholar list as open, and a local archive folder given with --archive;
+  - only legal free copies are fetched: the PMC open-access set, Europe PMC, and the publisher and repository
+    copies that OpenAlex and Semantic Scholar list as open;
   - never through an institutional login: requests carry no credentials and no cookies of the user, and the
     hosts of library proxies and login services are refused;
   - never a scripted download from ScienceDirect or Wiley: their hosts are refused, also as redirect targets;
@@ -76,7 +53,6 @@ web page saved from the browser (collect). Adapted from the library script of st
 import argparse
 import collections
 import csv
-import glob
 import html
 import json
 import os
@@ -98,13 +74,10 @@ except ImportError as _missing:       # a clear message instead of a traceback o
     sys.exit(2)
 
 # ====================================================================== paths
-# The library folder and the optional local archive are set by main() from --lib and --archive, or found
-# from the working directory; tests set them directly.
+# The library folder is set by main() from --lib, or found from the working directory; tests set it directly.
 LIT = None
-ARCHIVE = None
 JSON = False        # set by --json: messages go to standard error, standard output carries one JSON object
 RECORD = 'bibliography.json'
-LEGACY = 'bibliography.csv'     # the record before CSL JSON, turned into bibliography.json by convert
 DOWNLOADS = os.path.join(os.path.expanduser('~'), 'Downloads')
 
 # Fields of an entry in the order the script writes them; any other field follows, in the order found.
@@ -131,8 +104,6 @@ CSL_TYPE = {'journal-article': 'article-journal', 'book': 'book', 'monograph': '
 CONTAINER = {'article', 'article-journal', 'article-magazine', 'article-newspaper', 'chapter', 'paper-conference',
              'entry', 'entry-dictionary', 'entry-encyclopedia', 'webpage', 'post', 'post-weblog', 'broadcast',
              'legislation', 'legal_case'}
-# OpenAlex open-access statuses meaning that a free copy exists somewhere.
-OPEN = {'gold', 'hybrid', 'bronze', 'green', 'diamond'}
 
 
 def say(*parts):
@@ -315,19 +286,10 @@ def containment(title, text):
     return sum(1 for w in t if w in bag) / len(t)
 
 
-def pair_containment(title, text):
-    """Share of the title's consecutive word pairs that appear in text (0 to 1). Stricter than
-    containment(): a different paper built from the same words fails it."""
-    t, x = tokens(title), tokens(text)
-    tb = set(zip(t, t[1:]))
-    if not tb:
-        return 0.0
-    return len(tb & set(zip(x, x[1:]))) / len(tb)
-
-
 def pairs_found(title, text):
     """Share of the title's consecutive word pairs found in a page text, with words split at line-end
-    hyphens joined again. Used to recognise a PDF downloaded by hand."""
+    hyphens joined again. Word pairs rather than single words, which common words would satisfy on any page:
+    a different paper built from the same words fails it. Used to recognise a PDF as the work's."""
     tt = [w for w in re.findall(r'[a-z0-9]+', fold(title)) if len(w) > 1]
     xt = re.findall(r'[a-z0-9]+', fold(text.replace('-\n', '')))
     tb = set(zip(tt, tt[1:]))
@@ -536,65 +498,6 @@ def epmc_meta(doi):
             'type': 'journal-article', 'source': 'europepmc'}
 
 
-# doi.org content negotiation: asked for this media type, doi.org passes the request to the DOI's registration
-# agency (Crossref, DataCite, mEDRA and others), which answers with the work's record in CSL JSON.
-CSL_JSON = 'application/vnd.citationstyles.csl+json'
-_DOIORG = {}        # doi -> (Crossref-shaped record or None, outcome), for the duration of one run
-
-
-def meta_from_csl(doi, csl):
-    """A CSL JSON record (doi.org's answer) in the Crossref shape the rest of the script reads, so that the
-    key, the title check and entry_from_meta treat it as they treat a Crossref record. Crossref keeps title,
-    subtitle and container-title as lists and a single-name author under 'name', where CSL has strings and
-    'literal'. The type is already a CSL type, which entry_from_meta keeps. Only the fields an entry keeps
-    are carried over: the abstract, URL, licence, version and keywords of the record are left out."""
-    def as_list(v):
-        return v if isinstance(v, list) else ([v] if v else [])
-
-    names = [{crossref_name: n[csl_name] for csl_name, crossref_name in
-              (('family', 'family'), ('given', 'given'), ('literal', 'name')) if n.get(csl_name)}
-             for n in csl.get('author') or [] if isinstance(n, dict)]
-    meta = {'DOI': doi, 'type': csl.get('type'), 'title': as_list(csl.get('title')),
-            'subtitle': as_list(csl.get('subtitle')), 'author': names, 'issued': csl.get('issued'),
-            'container-title': as_list(csl.get('container-title')), 'publisher': csl.get('publisher'),
-            'language': csl.get('language'), 'source': 'doi.org'}
-    meta.update((var, csl[var]) for var in ('volume', 'issue', 'page') if csl.get(var))
-    return meta
-
-
-def doiorg_meta(doi):
-    """Crossref-shaped metadata from doi.org, for a DOI that Crossref and Europe PMC do not know (one
-    registered with DataCite, as Zenodo, figshare and arXiv do, or with mEDRA). Returns (meta, outcome):
-      'found'           meta is the record;
-      'unregistered'    doi.org answers 404, the only answer meaning that no agency registered the DOI;
-      'unreachable'     no answer settles it: no connection, a timeout, or 429 or 5xx again after get()'s
-                        one retry, so whether the DOI exists is not known;
-      'no CSL record (...)'  doi.org answers otherwise without a CSL record, for instance with the landing
-                        page, which an agency that does not offer content negotiation sends instead.
-    meta is None for every outcome but 'found'."""
-    if doi not in _DOIORG:
-        FAILED.discard('doi.org')               # so that FAILED below speaks of this request alone
-        r = get('https://doi.org/' + urllib.parse.quote(doi, safe='/'), 'doi.org', T,
-                headers={**UA, 'Accept': CSL_JSON})
-        if 'doi.org' in FAILED:
-            out = None, 'unreachable'
-        elif r is None:                         # get() stopped at a redirect to a refused host
-            out = None, 'no CSL record (it resolves to a host this script does not request)'
-        elif r.status_code == 404:
-            out = None, 'unregistered'
-        else:
-            try:
-                csl = r.json() if r.ok else None
-            except ValueError:                  # a landing page, or any other text that is not JSON
-                csl = None
-            if isinstance(csl, dict) and csl.get('title'):
-                out = meta_from_csl(doi, csl), 'found'
-            else:
-                out = None, f'no CSL record (HTTP {r.status_code}, {r.headers.get("content-type") or "no type"})'
-        _DOIORG[doi] = out
-    return _DOIORG[doi]
-
-
 def title_of(meta):
     """Main title of a Crossref record."""
     return (meta.get('title') or [''])[0]
@@ -699,13 +602,10 @@ def retraction(meta):
 
 
 def entry_from_meta(key, doi, meta):
-    """A new entry for a work with a DOI, from its Crossref (or Europe PMC, or doi.org) record: the CSL type,
+    """A new entry for a work with a DOI, from its Crossref (or Europe PMC) record: the CSL type,
     the title with its subtitle, the language when it is not English, the authors, the year, the journal (or
     the book, site or programme) or else the publisher, volume, issue, page and DOI."""
-    # A Crossref type is mapped by CSL_TYPE; a doi.org record already carries a CSL type, which is kept.
-    # No Crossref type left out of CSL_TYPE is also the name of a CSL type, so the two never collide.
-    t = meta.get('type')
-    typ = CSL_TYPE.get(t) or (t if t in CSL_TYPES else 'document')
+    typ = CSL_TYPE.get(meta.get('type'), 'document')
     e = {'id': key, 'type': typ, 'title': u(full_title(meta))}
     lang = (meta.get('language') or '').strip()
     if lang and not lang.lower().startswith('en'):
@@ -788,22 +688,16 @@ def pdf_text(source, pages):
 
 
 def pdf_matches(source, title):
-    """True if the first two pages of the PDF (bytes or path) contain the title.
-
-    Word pairs are compared rather than single words, which common words would satisfy on any page:
-    at least 60 % of the title's consecutive word pairs must occur in the text. Very short titles fall
-    back to all significant words being present."""
+    """True if the first two pages of the PDF (bytes or path) contain the title: at least 60 % of the title's
+    consecutive word pairs (pairs_found). A title of fewer than three words, too short for pairs to tell,
+    needs its significant words present instead."""
     try:
         text, _ = pdf_text(source, 2)
     except Exception:
         return False
-    tt = [w for w in re.findall(r'[a-z0-9]+', fold(title)) if len(w) > 1]
-    xt = re.findall(r'[a-z0-9]+', fold(text.replace('-\n', '')))
-    if len(tt) < 3:
+    if len([w for w in re.findall(r'[a-z0-9]+', fold(title)) if len(w) > 1]) < 3:
         return containment(title, text) >= 0.9
-    tb = {(a, b) for a, b in zip(tt, tt[1:])}
-    xb = {(a, b) for a, b in zip(xt, xt[1:])}
-    return len(tb & xb) / len(tb) >= 0.6
+    return pairs_found(title, text) >= 0.6
 
 
 def save_pdf(content, key, title, source, rec, lit=None):
@@ -894,27 +788,6 @@ def s2(doi):
     r = get(f'https://api.semanticscholar.org/graph/v1/paper/DOI:{urllib.parse.quote(doi, safe="/")}'
             '?fields=openAccessPdf,externalIds', 's2', T_S2)
     return r.json() if (r is not None and r.ok) else {}
-
-
-_ARCHIVE_INDEX = None
-
-
-def archive_index():
-    """DOI -> path of the paper PDFs in the local archive folder given with --archive (a team's shared
-    folder, for example), by the DOI printed on their first two pages. Built once per run, and only when a
-    work reaches this source; empty without --archive."""
-    global _ARCHIVE_INDEX
-    if _ARCHIVE_INDEX is None:
-        _ARCHIVE_INDEX = {}
-        for p in (glob.glob(os.path.join(ARCHIVE, '**', '*.pdf'), recursive=True) if ARCHIVE else []):
-            try:
-                text, _ = pdf_text(p, 2)
-            except Exception:
-                continue
-            d = find_doi(text)
-            if d:
-                _ARCHIVE_INDEX.setdefault(d, p)
-    return _ARCHIVE_INDEX
 
 
 def repo_api_files(url):
@@ -1032,8 +905,7 @@ def retrieve(doi, key, title, family, rec):
       2. Europe PMC full-text XML (JATS) when the bucket has no XML;
       3. the open-access locations listed by OpenAlex (publisher gold, hybrid or bronze; repositories);
       4. Semantic Scholar's openAccessPdf;
-      5. the PDFs of the local archive (--archive), by the DOI printed in them;
-      6. for a work still without text, other_copies().
+      5. for a work still without text, other_copies().
     A PDF found is written as <key>.pdf; JATS XML stays in rec['jats']. Returns rec."""
     ep = europepmc(doi)
     rec['pmid'], rec['pmcid'] = ep.get('pmid'), ep.get('pmcid')
@@ -1088,12 +960,7 @@ def retrieve(doi, key, title, family, rec):
             else:
                 save_pdf(c, key, title, url, rec)
 
-    if not rec['pdf'] and doi in archive_index():                        # 5. local archive
-        path = archive_index()[doi]
-        with open(path, 'rb') as f:
-            save_pdf(f.read(), key, title, 'archive:' + os.path.relpath(path, ARCHIVE), rec)
-
-    if not rec['pdf'] and not rec['jats']:                               # 6. other copies
+    if not rec['pdf'] and not rec['jats']:                               # 5. other copies
         other_copies(key, title, family, rec)
     return rec
 
@@ -1387,18 +1254,14 @@ def cmd_add(args):
     if args.pdf and not os.path.isfile(args.pdf):
         raise Refused(f'no such file: {args.pdf}')
     meta = crossref(doi) or epmc_meta(doi)
-    if not meta:            # a DOI of another registration agency (DataCite, mEDRA): doi.org answers for all
-        meta, outcome = doiorg_meta(doi)
-        if outcome == 'unregistered':           # the only answer that says the DOI does not exist
-            raise Refused(f'{doi}: not a registered DOI (doi.org answers 404 Not Found)')
-        if outcome == 'unreachable':            # exit code 3: whether the DOI exists is not known
-            if {'crossref', 'epmc'} <= FAILED:
-                raise Unreachable(f'{doi}: none of Crossref, Europe PMC and doi.org answered')
-            raise Unreachable(f'{doi}: inconclusive: Crossref and Europe PMC gave no record of it and doi.org '
-                              'gave no answer (no connection, a timeout, 429 or 5xx); try again later')
-        if not meta:
-            raise Refused(f'{doi}: Crossref and Europe PMC gave no record of it and doi.org gives {outcome}; '
-                          'write its entry by hand')
+    if not meta:
+        # Without an answer from both sources, whether the DOI exists is not known: exit code 3.
+        if {'crossref', 'epmc'} <= FAILED:
+            raise Unreachable(f'{doi}: neither Crossref nor Europe PMC answered; try again later')
+        # A miss is no evidence that the DOI is invented: it may be registered with another agency (DataCite
+        # for Zenodo, figshare and arXiv; mEDRA for some Italian publishers), whose works are entered by hand.
+        raise Refused(f'{doi}: no record in Crossref or Europe PMC (a DOI of another registration agency, '
+                      'such as DataCite or mEDRA, gets its entry written by hand)')
     if args.title and not title_accepted(meta, args.title):
         raise Refused(f'{doi}: the registered title does not match the one given\n'
                       f'  registered: {full_title(meta)}\n  given:      {args.title}')
@@ -1631,10 +1494,6 @@ def check_problems(lit=None):
                else 'no Markdown for ' + ', '.join(without_md))
         problems.append(f'{who}: fetch writes the text of the works with a DOI, md that of the others (from a PDF, '
                         'the summary or the metadata), and collect files the copies downloaded in the browser')
-    if LEGACY in names:
-        described.add(LEGACY)
-        problems.append(f'{LEGACY}, the older record, is still in the folder: {RECORD} replaces it, so it can be '
-                        'deleted')
     for n in sorted(names - described):
         kind = 'subfolder' if os.path.isdir(os.path.join(lit, n)) else 'file'
         problems.append(f'{kind} not named by any entry of the record: {n}')
@@ -1685,107 +1544,6 @@ def cmd_list(args):
     return 0, {'works': rows}
 
 
-# ====================================================================== convert (from the older CSV)
-# The kind labels of the older record as CSL types; a label not listed becomes a document.
-LEGACY_TYPE = {
-    'journal article': 'article-journal', 'journal article (no DOI)': 'article-journal', 'preprint': 'article',
-    'book': 'book', 'book chapter': 'chapter', 'conference paper': 'paper-conference',
-    'conference paper (no DOI)': 'paper-conference', 'report': 'report', 'statistics report': 'report',
-    'fact sheet': 'report', 'web page': 'webpage', 'statistics page': 'webpage', 'statistics table': 'dataset',
-    'dataset': 'dataset', 'dictionary entry': 'entry-dictionary', 'reference entry': 'entry-encyclopedia',
-    'news': 'article-newspaper', 'news (series)': 'article-newspaper', 'news (radio)': 'broadcast',
-    'legislation': 'legislation', 'legal document': 'legal_case', 'presentation': 'speech',
-    'software (online calculator)': 'software'}
-
-
-def entry_from_row(row):
-    """An entry from a row of the older bibliography.csv, with no network call: the fields that identify and
-    cite the work, cited_in, and the description written for a work without an abstract. The authors come from
-    authors_full, 'Family, Given; Family, Given' as Crossref gave them, where a name without a comma is one
-    literal name (an organisation); a row without authors_full keeps its authors column as one literal name."""
-    typ = LEGACY_TYPE.get(row.get('kind') or '', 'document')
-    e = {'id': row['key'], 'type': typ, 'title': row.get('title') or ''}
-    if row.get('authors_full'):
-        e['author'] = []
-        for a in row['authors_full'].split('; '):
-            fam, _, given = a.partition(', ')
-            if fam:
-                e['author'].append({'family': fam, 'given': given} if given else {'literal': fam})
-    elif row.get('authors'):
-        e['author'] = [{'literal': row['authors']}]
-    if re.fullmatch(r'\d{4}', row.get('year') or ''):
-        e['issued'] = {'date-parts': [[int(row['year'])]]}
-    if row.get('source'):
-        e['container-title' if typ in CONTAINER else 'publisher'] = row['source']
-    for col, var in (('volume', 'volume'), ('issue', 'issue'), ('pages', 'page'), ('doi', 'DOI'),
-                     ('pmid', 'PMID'), ('pmcid', 'PMCID')):
-        if row.get(col):
-            e[var] = row[col]
-    if row.get('url') and not row.get('doi'):
-        e['URL'] = row['url']
-    c = {}
-    if row.get('cited_in'):
-        c['cited_in'] = row['cited_in']
-    if row.get('abstract_or_summary') and row.get('text_type') != 'abstract':
-        c['summary'] = row['abstract_or_summary']
-    if c:
-        e['custom'] = c
-    return e
-
-
-def cmd_convert(args):
-    """Turn the older bibliography.csv into bibliography.json, once, with no network call, so that no correction
-    made by hand is lost. Each abstract of the CSV moves into its <key>.md when that file is missing or holds
-    the metadata only; a work still without a Markdown gets one from its summary or its metadata. A Markdown
-    whose header does not say what it holds is left as it is. The columns
-    that described one machine (full_text, pdf, md, access) and what a source can give again (licence, update
-    notices) are not carried over; the licence of a moved abstract goes into its Markdown's header. .gitignore
-    follows, and the CSV is deleted."""
-    src, dst = os.path.join(LIT, LEGACY), os.path.join(LIT, RECORD)
-    if os.path.exists(dst):
-        raise Refused(f'{dst} already exists: nothing to convert')
-    if not os.path.exists(src):
-        raise Refused(f'{LIT} holds no {LEGACY}')
-    with open(src, encoding='utf-8-sig', newline='') as f:
-        rows = list(csv.DictReader(f))
-    dup = sorted(k for k, n in collections.Counter(r.get('key') for r in rows).items() if n > 1)
-    if dup or any(not r.get('key') for r in rows):
-        raise Refused(f'{LEGACY} has rows without a key or with the same key: {", ".join(map(str, dup))}; '
-                      'fix them first')
-    entries = [entry_from_row(r) for r in rows]
-    moved, written = [], []
-    for r, e in zip(rows, entries):
-        md = os.path.join(LIT, e['id'] + '.md')
-        old = header_value(read_text(md), 'text_source') if os.path.exists(md) else ''
-        if os.path.exists(md) and not old.startswith('metadata only'):
-            continue                            # the full text or the abstract, or a text of unknown origin
-        if r.get('text_type') == 'abstract' and r.get('abstract_or_summary'):
-            write_markdown(e, '## Abstract\n\n' + r['abstract_or_summary'],
-                           f'abstract only, from {r.get("text_source") or "a source not recorded"} '
-                           '(full text not retrieved)', normalise_license(r.get('license') or ''))
-            moved.append(e['id'])
-        elif not old or project(e).get('summary'):
-            write_markdown(e, *summary_body(e), normalise_license(r.get('license') or ''))
-            written.append(e['id'])
-    write_entries(entries, dst)
-    gitignore = ensure_gitignore(LIT)
-    os.remove(src)
-    as_document = sorted({r['kind'] for r, e in zip(rows, entries) if e['type'] == 'document' and r.get('kind')})
-    to_split = [e['id'] for e in entries if len(e.get('author') or []) == 1
-                and ', ' in e['author'][0].get('literal', '')]
-    say(f'{len(entries)} entries written to {dst}; {LEGACY} deleted')
-    say(f'  abstracts moved into their Markdown: {len(moved)}; Markdown written from a summary or the metadata: '
-        f'{len(written)}')
-    if gitignore:
-        say('  .gitignore gains: ' + ', '.join(gitignore))
-    if as_document:
-        say('  kinds recorded as the CSL type document: ' + ', '.join(as_document))
-    if to_split:
-        say('  one literal author that may be a list of persons, to split into names by hand: ' + ', '.join(to_split))
-    return 0, {'entries': len(entries), 'abstracts_moved': moved, 'markdown_written': written,
-               'gitignore': gitignore, 'as_document': as_document, 'authors_to_split': to_split}
-
-
 # ====================================================================== the library folder
 def git_root(start):
     """The root of the git repository holding `start`, or None outside a repository."""
@@ -1797,14 +1555,14 @@ def git_root(start):
 
 
 def find_library(start):
-    """The library folder: literature/ or docs/literature/ holding bibliography.json (or the older
-    bibliography.csv, for convert), in `start` or one of its parents up to the repository root (so the script
-    runs from anywhere inside the project). None when the project has no library yet."""
+    """The library folder: literature/ or docs/literature/ holding bibliography.json, in `start` or one of its
+    parents up to the repository root (so the script runs from anywhere inside the project). None when the
+    project has no library yet."""
     here = pathlib.Path(start).resolve()
     top = git_root(here)
 
     def holds(d):
-        return (d / RECORD).is_file() or (d / LEGACY).is_file()
+        return (d / RECORD).is_file()
 
     for d in [here, *here.parents]:
         if d.name == 'literature' and holds(d):
@@ -1819,8 +1577,7 @@ def find_library(start):
 
 def ensure_gitignore(lib):
     """The lines of the repository's .gitignore that keep every file of the library local except the record,
-    added when missing; a line that kept the older bibliography.csv is turned into the record's. The file keeps
-    its line ends (LF or CRLF). Returns the lines added or changed."""
+    added when missing. The file keeps its line ends (LF or CRLF). Returns the lines added."""
     top = git_root(lib)
     if top is None:
         return []
@@ -1829,14 +1586,10 @@ def ensure_gitignore(lib):
     text = gi.read_bytes().decode('utf-8') if gi.exists() else ''
     nl = '\r\n' if '\r\n' in text else '\n'
     lines = text.splitlines()
-    old, changed = f'!{rel}/{LEGACY}', []
-    if old in lines:
-        lines = [f'!{rel}/{RECORD}' if x == old else x for x in lines]
-        changed.append(f'!{rel}/{RECORD}')
     added = [w for w in (f'{rel}/*', f'!{rel}/{RECORD}') if w not in lines]
-    if changed or added:
+    if added:
         gi.write_text(nl.join(lines + added) + nl, encoding='utf-8', newline='')
-    return changed + added
+    return added
 
 
 def create_library(lib):
@@ -1849,8 +1602,7 @@ def create_library(lib):
 
 def set_library(lib_arg, command, cwd=None):
     """Set LIT for this run: --lib when given, else the library found from the working directory. The
-    first add in a project without a library creates literature/ at the repository root; a library that
-    still holds the older bibliography.csv is refused with the line naming convert."""
+    first add in a project without a library creates literature/ at the repository root."""
     global LIT
     cwd = cwd or os.getcwd()
     lib = os.path.abspath(lib_arg) if lib_arg else find_library(cwd)
@@ -1859,10 +1611,7 @@ def set_library(lib_arg, command, cwd=None):
             raise Refused('no library here: no literature/ or docs/literature/ with bibliography.json from this '
                           'folder up to the repository root (give --lib, or add a first work to create one)')
         lib = str((git_root(cwd) or pathlib.Path(cwd)) / 'literature')
-    if command != 'convert' and not os.path.isfile(os.path.join(lib, RECORD)):
-        if os.path.isfile(os.path.join(lib, LEGACY)):
-            raise Refused(f'{lib} holds {LEGACY}, the older record: run `literature.py convert` once to turn it '
-                          f'into {RECORD}')
+    if not os.path.isfile(os.path.join(lib, RECORD)):
         if command != 'add':
             raise Refused(f'{lib} holds no {RECORD}')
         added = create_library(lib)
@@ -1878,9 +1627,11 @@ def main(argv=None):
             stream.reconfigure(encoding='utf-8')
         except (AttributeError, ValueError):
             pass
-    p = argparse.ArgumentParser(prog='literature.py', description=__doc__.split('\n\n')[0])
+    p = argparse.ArgumentParser(prog='literature.py', description=__doc__.split('\n\n')[0],
+                                epilog='Exit codes: 0 done, 1 check found problems, 2 refused (usage, a DOI or key '
+                                       'that does not fit, no library, an unreadable record), 3 a source the '
+                                       'command needs could not be reached.')
     p.add_argument('--lib', help='the library folder (default: literature/ or docs/literature/ found from here)')
-    p.add_argument('--archive', help='a local folder of PDFs searched by the DOI printed in them (add, fetch)')
     p.add_argument('--json', action='store_true',
                    help='print one JSON object on standard output; the messages go to standard error')
     sub = p.add_subparsers(dest='command', required=True)
@@ -1904,13 +1655,11 @@ def main(argv=None):
     ls = sub.add_parser('list', help='each work with the text the folder holds for it')
     ls.add_argument('keys', nargs='*', help='keys (default: every work)')
     ls.add_argument('--csv', metavar='PATH', help='write the table to this CSV file, for a spreadsheet, R or Python')
-    sub.add_parser('convert', help='turn the older bibliography.csv into bibliography.json, once, offline')
     args = p.parse_args(argv)
-    global ARCHIVE, JSON
-    ARCHIVE = os.path.abspath(args.archive) if args.archive else None
+    global JSON
     JSON = args.json
     commands = {'add': cmd_add, 'fetch': cmd_fetch, 'collect': cmd_collect, 'md': cmd_md,
-                'check': cmd_check, 'list': cmd_list, 'convert': cmd_convert}
+                'check': cmd_check, 'list': cmd_list}
     try:
         set_library(args.lib, args.command)
         code, result = commands[args.command](args)

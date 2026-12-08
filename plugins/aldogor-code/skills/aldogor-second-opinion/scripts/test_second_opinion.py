@@ -26,7 +26,7 @@ def fake(name: str, code: str, *, status_code: str = "print('ok')", **kw) -> so.
         name=name,
         label=name,
         executable=PY,
-        build=lambda exe, packet, answer, model, effort: [exe, "-c", code],
+        build=lambda exe, packet, answer, model: [exe, "-c", code],
         stdin_format=lambda message: message,
         parse_stdout=lambda stdout: stdout,
         status=lambda exe: [exe, "-c", status_code],
@@ -51,7 +51,7 @@ class SecondOpinionTest(unittest.TestCase):
         self.assertEqual(so.new_run(self.tmp, "!!!").name.split("-", 2)[2], "review")
 
     def test_agy_reads_one_json_event_on_stdin_and_answers_in_the_result_event(self):
-        argv = so.agy_command("agy", pathlib.Path("p"), pathlib.Path("o"), "gemini-4-neon-high", None)
+        argv = so.agy_command("agy", pathlib.Path("p"), pathlib.Path("o"), "gemini-4-neon-high")
         self.assertEqual(argv[:5], ["agy", "--input-format", "stream-json", "--output-format", "stream-json"])
         self.assertNotIn("-p", argv)
         self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-neon-high")
@@ -100,7 +100,7 @@ class SecondOpinionTest(unittest.TestCase):
             # Echoes what it read on stdin, which must be the composed message.
             "b": fake("b", "import sys; sys.stdout.write(sys.stdin.read())"),
         }
-        report = so.run_all(self.run_dir, ["a", "b"], {}, {}, 60, reviewers)
+        report = so.run_all(self.run_dir, ["a", "b"], {}, 60, reviewers)
         status = {r["reviewer"]: r["status"] for r in report["reviewers"]}
         self.assertEqual(status, {"a": "ok", "b": "ok"})
         out = self.run_dir / "out"
@@ -111,15 +111,47 @@ class SecondOpinionTest(unittest.TestCase):
         saved = json.loads((out / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["packet_changes"], {"added": [], "changed": [], "removed": []})
 
+    def test_a_message_past_the_tool_limit_is_refused_before_anything_is_sent(self):
+        # On 8 December a packet of 443,231 bytes reached Gemini cut at 191,582, and run.json said ok.
+        packet = self.run_dir / "packet"
+        (packet / "files" / "long.md").write_text("è" * 400, encoding="utf-8")  # 800 bytes, 400 characters
+        message, _ = so.compose_message(packet)
+        size = len(message.encode("utf-8"))
+        # The limit falls inside long.md, the last file in path order: letter.md fits, long.md does not.
+        self.assertEqual(so.files_past_limit(packet, size - 10), ["files/long.md"])
+        self.assertEqual(so.files_past_limit(packet, size), [])
+        self.assertEqual(so.files_past_limit(packet, 10), ["prompt.md", "files/letter.md", "files/long.md"])
+        marker = self.tmp / "ran"
+        rev = fake("g", f"open(r'{marker}', 'w').write('x'); print('answer')", max_message_bytes=size - 10)
+        with self.assertRaises(SystemExit) as caught:
+            so.run_all(self.run_dir, ["g"], {}, 60, {"g": rev})
+        self.assertIn("files/long.md", str(caught.exception))
+        self.assertNotIn("letter.md", str(caught.exception))
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.run_dir / "out" / "run.json").exists())
+        lines = so.dry_run(self.run_dir, ["g"], {}, {"g": rev})
+        self.assertTrue(any(line.startswith("run would refuse it") and "files/long.md" in line for line in lines))
+        # At the limit exactly, the message goes.
+        report = so.run_all(self.run_dir, ["g"], {}, 60, {"g": dataclasses.replace(rev, max_message_bytes=size)})
+        self.assertEqual(report["reviewers"][0]["status"], "ok")
+        self.assertEqual(so.REVIEWERS["gemini"].max_message_bytes, so.AGY_MAX_MESSAGE_BYTES)
+
+    def test_an_answer_reporting_truncation_is_a_failed_run(self):
+        reviewers = {"t": fake("t", "print('Note: the prompt was truncated (`<truncated 251649 bytes>`), so files are missing.')")}
+        record = so.run_all(self.run_dir, ["t"], {}, 60, reviewers)["reviewers"][0]
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("truncated", record["detail"])
+        self.assertEqual(record["answer"], "t.md")  # kept for the user to read
+
     def test_a_reviewer_writing_into_the_packet_is_reported(self):
         reviewers = {"w": fake("w", "open('note.txt', 'w').write('x'); open('files/letter.md', 'a').write('!'); print('done')")}
-        report = so.run_all(self.run_dir, ["w"], {}, {}, 60, reviewers)
+        report = so.run_all(self.run_dir, ["w"], {}, 60, reviewers)
         self.assertEqual(report["packet_changes"], {"added": ["note.txt"], "changed": ["files/letter.md"], "removed": []})
 
     def test_a_reviewer_past_its_timeout_is_stopped_and_reported(self):
         reviewers = {"slow": fake("slow", "import time; time.sleep(30)")}
         start = time.monotonic()
-        report = so.run_all(self.run_dir, ["slow"], {}, {}, 1, reviewers)
+        report = so.run_all(self.run_dir, ["slow"], {}, 1, reviewers)
         self.assertLess(time.monotonic() - start, 20)
         self.assertEqual(report["reviewers"][0]["status"], "timeout")
         self.assertIsNone(report["reviewers"][0]["answer"])
@@ -133,29 +165,29 @@ class SecondOpinionTest(unittest.TestCase):
         }
         # An answer left by an earlier run must not make the empty one look answered.
         (self.run_dir / "out" / "e.md").write_text("stale answer", encoding="utf-8")
-        report = so.run_all(self.run_dir, ["f", "e", "m"], {}, {}, 60, reviewers)
+        report = so.run_all(self.run_dir, ["f", "e", "m"], {}, 60, reviewers)
         status = {r["reviewer"]: r["status"] for r in report["reviewers"]}
         self.assertEqual(status, {"f": "failed", "e": "empty", "m": "not installed"})
         self.assertIn("boom", (self.run_dir / "out" / "f.log").read_text(encoding="utf-8"))
 
-    def test_models_and_efforts_override_the_defaults(self):
+    def test_a_model_overrides_the_default(self):
         seen = {}
 
-        def build(exe, packet, answer, model, effort):
-            seen.update(model=model, effort=effort)
+        def build(exe, packet, answer, model):
+            seen.update(model=model)
             return [exe, "-c", "print('ok')"]
 
-        rev = dataclasses.replace(fake("x", ""), build=build, model="default-model", effort="high")
-        so.run_all(self.run_dir, ["x"], {"x": "other-model"}, {}, 60, {"x": rev})
-        self.assertEqual(seen, {"model": "other-model", "effort": "high"})
+        rev = dataclasses.replace(fake("x", ""), build=build, model="default-model")
+        so.run_all(self.run_dir, ["x"], {"x": "other-model"}, 60, {"x": rev})
+        self.assertEqual(seen, {"model": "other-model"})
 
     def test_run_needs_a_prompt(self):
         (self.run_dir / "packet" / "prompt.md").unlink()
         with self.assertRaises(SystemExit):
-            so.run_all(self.run_dir, ["a"], {}, {}, 60, {"a": fake("a", "print('x')")})
+            so.run_all(self.run_dir, ["a"], {}, 60, {"a": fake("a", "print('x')")})
 
     def test_dry_run_prints_the_commands_and_writes_nothing(self):
-        lines = so.dry_run(self.run_dir, ["gemini"], {}, {})
+        lines = so.dry_run(self.run_dir, ["gemini"], {})
         self.assertTrue(lines[0].startswith("gemini: ") and "stream-json" in lines[0] and lines[0].endswith("stdin"))
         self.assertIn(so.REVIEWERS["gemini"].model, lines[0])
         self.assertEqual(list((self.run_dir / "out").iterdir()), [])

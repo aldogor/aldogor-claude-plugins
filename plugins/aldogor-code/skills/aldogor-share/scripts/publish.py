@@ -25,7 +25,7 @@ never published.
 
 Some files never go public, whatever the list says: publish.txt, JOURNAL.md, CLAUDE.local.md, .env files
 (.env.example and its kin excepted), .claude/settings.local.json, claude.ai chat exports, data/raw/, and the texts
-of a literature folder (its record, bibliography.json or the older bibliography.csv, may go). A glob or folder rule holds them back and reports them.
+of a literature folder (its record, bibliography.json, may go). A glob or folder rule holds them back and reports them.
 Before anything is written, the publication stops on any of these findings:
   - a rule that names a never-public file explicitly;
   - a rule that matches no committed file (a rule left behind by a rename protects nothing);
@@ -35,6 +35,7 @@ Before anything is written, the publication stops on any of these findings:
   - a file holding a value of a local values file: an ignored .env or local.properties on this machine, compared
     whole and through the long tokens inside it, since a link can come back in another shape around the same ID.
     Reports name the variable and never print the value;
+  - a published CLAUDE.md holding the project's open list (`## Open`), which stays in the private repository;
   - a published README.md without the Contributions row in its contact table, the row that sends contributors
     to issues and says that the repository takes no pull requests (aldogor-share, section 4);
   - pull requests open on the public repository, asked of GitHub through the gh CLI when the public clone has a
@@ -76,7 +77,7 @@ SECRETS = [
 ]
 ENV_FILE = re.compile(r"(^|/)\.env(\.[^/]+)?$")
 ENV_ALLOWED = re.compile(r"\.env\.(example|sample|template|dist)$")
-LITERATURE = re.compile(r"(^|/)literature/(?!bibliography\.(json|csv)$)[^/]+$")
+LITERATURE = re.compile(r"(^|/)literature/(?!bibliography\.json$)[^/]+$")
 # Ignored files that hold this machine's values, the lines that assign one, and what is not worth looking for:
 # placeholders, ordinary settings (NODE_ENV=production) and addresses on this machine would stop publications for nothing.
 LOCAL_VALUES = re.compile(r"(^|/)(local\.properties|\.env(\.[^/]+)?)$")
@@ -85,6 +86,8 @@ NOT_A_VALUE = re.compile(r"(?i)^(your|change|example|placeholder|xxx|todo|none|n
 TOKEN = re.compile(r"[A-Za-z0-9_-]{16,}")
 # The row a public copy's README carries in its contact table, after the Bug reports row (aldogor-share,
 # section 4): contributions arrive as issues, because the copy is generated and takes no pull requests.
+# The open list that ends a project's CLAUDE.md: the project's private state, never published.
+OPEN_LIST = re.compile(r"^## (Open|Aperto)\s*$", re.M)
 CONTRIBUTIONS_ROW = re.compile(r"^\|\s*Contributions\s*\|.*\bIssues\b.*\bpull requests\b.*\|\s*$", re.M)
 GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
 
@@ -272,6 +275,15 @@ def readme_findings(blobs: dict[str, bytes]) -> list[str]:
     return ["README.md has no Contributions row: add it to the contact table, after the Bug reports row (aldogor-share, section 4)"]
 
 
+def open_list_findings(blobs: dict[str, bytes]) -> list[str]:
+    """Published CLAUDE.md files that hold the project's open list, which belongs to the private repository."""
+    return [
+        f"{path} holds the open list (## Open): keep it in the private repository's CLAUDE.md and publish a CLAUDE.md without it"
+        for path, data in sorted(blobs.items())
+        if path.rsplit("/", 1)[-1] == "CLAUDE.md" and OPEN_LIST.search(data.decode("utf-8", errors="replace"))
+    ]
+
+
 def public_repository(target: pathlib.Path) -> str | None:
     """owner/name of the public clone's origin on GitHub, or None when the clone or a GitHub origin is missing."""
     if not (target / ".git").exists():
@@ -304,7 +316,7 @@ def publish(repo: pathlib.Path, check_only: bool = False, message: str | None = 
     if held:
         log("held back, never public: " + ", ".join(held))
     blobs = {d: git(root, "show", f"HEAD:{s}", text=False).stdout for d, s in selected.items()}
-    findings = scan(blobs) + local_value_findings(root, blobs, manifest["public-value"]) + readme_findings(blobs)
+    findings = scan(blobs) + local_value_findings(root, blobs, manifest["public-value"]) + readme_findings(blobs) + open_list_findings(blobs)
     # The public copy takes no pull requests. GitHub is asked only when the clone names a GitHub repository.
     slug = public_repository(target)
     state = pull_requests_open(slug) if slug else None

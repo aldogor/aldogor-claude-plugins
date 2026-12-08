@@ -172,6 +172,17 @@ class PublishTest(unittest.TestCase):
         self.assertIn("no Contributions row", str(caught.exception))
         self.assertFalse(self.target.exists())  # nothing was written
 
+    def test_a_published_claude_md_with_the_open_list_stops_the_publication(self):
+        # The open list is the project's private state; a CLAUDE.md without it may go public.
+        self.repo({"CLAUDE.md": "# Proj\n\nRules.\n\n## Open\n\n- the grant, waits on the call\n"}, "target: ../proj\nCLAUDE.md\n")
+        with self.assertRaises(pub.PublishError) as caught:
+            self.run_publish()
+        self.assertIn("CLAUDE.md holds the open list", str(caught.exception))
+        self.assertFalse(self.target.exists())
+        write(self.private / "CLAUDE.md", "# Proj\n\nRules.\n")
+        git(self.private, "commit", "-qam", "open list kept private")
+        self.assertIsNotNone(self.run_publish()[0])
+
     def test_open_pull_requests_on_the_public_repository_stop_the_publication(self):
         self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
         self.run_publish()  # a first publication creates the clone, which has no origin yet: nothing to ask

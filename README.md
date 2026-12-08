@@ -1,6 +1,6 @@
 # aldogor-claude-plugins
 
-Claude plugins by Aldo Gorga, a public health researcher working on digital health and AI. They carry a way of working: sources verified before they are cited, documents reviewed for structure before prose, projects that keep a dated journal, and sessions that close with the project in order. Most of the writing guidance is for Italian and English scientific and institutional prose.
+Claude plugins by Aldo Gorga, a public health researcher working on digital health and AI. They carry a way of working: sources verified before they are cited, documents reviewed for structure before prose, projects whose CLAUDE.md holds their state and open list, with the history in commit messages, and sessions that close with the project in order. Most of the writing guidance is for Italian and English scientific and institutional prose.
 
 ## Plugins
 
@@ -8,7 +8,7 @@ Claude plugins by Aldo Gorga, a public health researcher working on digital heal
 
 - `aldogor-research`: literature grounding, source selection and citation verification (PubMed, OpenAlex, Crossref), with a verdict for every reference.
 - `aldogor-style`: a two-pass review, structure then prose, with a check against the reporting guideline of the study design.
-- `aldogor-handoff`: closes a working session, brings the journal and the project's documents up to date and writes a continuation prompt.
+- `aldogor-handoff`: closes a working session, brings the project's state and documents up to date and writes a continuation prompt.
 - `aldogor-grill`: resolves open decisions by rounds of questions with a recommended answer, or turns them into a questionnaire for someone else.
 - `aldogor-drive`: works in the Google Drive documents colleagues edit, as the user: reads a Doc with its suggestions and comment threads, proposes changes as suggestions and comments after one approval per document, and moves a text from a repository into a Google Doc.
 
@@ -53,7 +53,7 @@ In a shared project, `.claude/settings.json` can declare the marketplace and the
 
 ## Conventions the skills assume
 
-A project keeps a `JOURNAL.md` of dated entries that ends with one open list, edited in place, which is the state of the work; citations are inline (author and year) and link to the DOI; dashes are never used as punctuation; a value with no source is written [n/d]. The skills work without these conventions, but they are written around them.
+A project's CLAUDE.md holds its state and ends with one open list, edited in place, and each commit message says what changed and why; citations are inline (author and year) and link to the DOI; dashes are never used as punctuation; a value with no source is written [n/d]. The skills work without these conventions, but they are written around them.
 
 ## Contact
 

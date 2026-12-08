@@ -30,7 +30,7 @@ The PubMed heading is the one looked up with `mesh`. The other columns hold a pr
 
 One row per task in which Claude made or suggested a judgement or ran a search, reported in the review's methods and under PRISMA-S item 7 (or item 8 for the strategies Claude ran), as the joint position statement on AI in evidence synthesis asks ([Flemyng et al., 2025](https://doi.org/10.11124/JBIES-25-00480)).
 
-| task (terms proposed, eligibility of records read, platforms run, PRESS pre-check, translation) | model and version | dates | what it produced | checked by | how it was checked |
+| task (terms proposed, eligibility of records read, platforms run, PRESS pre-check, translation, screening as second screener) | model and version | dates | what it produced | checked by | how it was checked |
 | --- | --- | --- | --- | --- | --- |
 
 ## PRESS 2015 pre-check

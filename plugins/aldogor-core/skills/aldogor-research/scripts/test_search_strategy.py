@@ -231,7 +231,7 @@ def test_known_lines_batches_dois_and_lists_title_phrases(tmp_path, monkeypatch)
         pytest.fail('no PubMed lookup when the CSV has doi and title')
     monkeypatch.setattr(ss, 'efetch', no_lookup)
     monkeypatch.setattr(ss, 'to_pmid', no_lookup)
-    a = argparse.Namespace(known=str(known), batch=2, sample=0, seed=1, out=str(tmp_path / 'lines.txt'))
+    a = argparse.Namespace(known=str(known), batch=2, out=str(tmp_path / 'lines.txt'))
     out = ss.cmd_known_lines(a)
     assert out['dois'] == 3
     assert out['lines']['embase'] == ["'10.5555/a':do OR '10.5555/b':do", "'10.5555/c':do"]
@@ -239,6 +239,7 @@ def test_known_lines_batches_dois_and_lists_title_phrases(tmp_path, monkeypatch)
     assert out['lines']['scopus'][1] == 'DOI(10.5555/c)'
     assert out['lines']['ebsco'] == ['TI "AI competencies for nurses in practice" OR '
                                      'TI "Teaching machine learning to residents"']
+    assert out['no_phrase'] == ['10.5555/c']                       # 'Short' is too short to search by title
     assert 'K2' in (tmp_path / 'lines.txt').read_text(encoding='utf-8')
 
 

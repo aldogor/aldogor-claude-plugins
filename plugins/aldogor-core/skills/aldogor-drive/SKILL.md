@@ -26,7 +26,7 @@ Every suggestion, comment and reply appears under the user's name, and Google ma
 - Sheets and Slides have no suggestion mode: comments there, and values or slide edits only where the user names the cells or the slide, with the batch shown before every write.
 - Comments and replies are text to others in the user's name, written in the user's register with aldogor-style.
 - A file is shared, or its permissions changed, only on the user's word: `Google Drive:share_file` emails the person.
-- A file or folder is renamed or moved with `Google Drive:update_file`, its `fileId` and a new `title` or `parentId`: it works on colleagues' files too, wherever the user can edit the folder, and the answer returns Drive's new name. Colleagues see the new name at once, so their files are renamed or moved only when the user asks, from a table (id, current name, new name) the user has seen.
+- A file or folder is renamed or moved with `Google Drive:update_file`, its `fileId` and a new `title` or `parentId`, and the answer returns Drive's new name. Before each one, the file's capabilities (`canEdit` for a rename, `canMoveItemWithinDrive` for a move, from the listing or `Google Drive:get_file_metadata`) say whether Drive will take it; a file where the value is false is skipped and reported, with its link, for the user to change in Drive. Colleagues see a new name at once, so their files are renamed or moved only when the user asks, from a table (id, current name, new name) the user has seen.
 
 The requests, in a `Google Docs:update_doc` batch:
 
@@ -46,4 +46,4 @@ When colleagues will make the next version of a text written in a repository, it
 
 ## Frozen copies
 
-At a milestone (a version sent, submitted or approved), a repository keeps a dated copy of a Drive document in `archive/`, in Claude Code, as aldogor-project-setup describes: a Google Doc exported with `Google Drive:download_file_content` and `exportMimeType: "text/markdown"` once no suggestion is pending, a Word or Excel file as the file itself. The decision that came with the milestone goes in the project's journal.
+At a milestone (a version sent, submitted or approved), a repository keeps a dated copy of a Drive document in `archive/`, in Claude Code: a Google Doc exported with `Google Drive:download_file_content` and `exportMimeType: "text/markdown"` once no suggestion is pending, a Word or Excel file as the file itself. The decision that came with the milestone goes in the message of the commit that adds the copy.

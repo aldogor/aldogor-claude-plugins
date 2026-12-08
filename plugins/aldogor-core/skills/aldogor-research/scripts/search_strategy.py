@@ -20,8 +20,9 @@ Subcommands (PubMed through NCBI E-utilities)
     fetch PMID... | --known CSV      the records as JSONL: title, abstract, MeSH headings, author keywords,
                                      publication types, indexing status, year, DOI
     mesh LABEL...                    each heading looked up in MeSH: descriptor or entry term of which
-                                     descriptor, unique ID, year introduced, tree numbers, narrower
-                                     descriptors, previous indexing, scope note, PubMed counts exploded and not
+                                     descriptor, unique ID, year introduced, tree numbers, whether it has
+                                     narrower descriptors, previous indexing, scope note, PubMed counts
+                                     exploded and not
     recall --strategy FILE --known CSV
                                      which known records the strategy retrieves, and for each missed record
                                      the block that loses it; known records absent from PubMed listed apart
@@ -29,21 +30,23 @@ Subcommands (PubMed through NCBI E-utilities)
                                      (CINAHL, APA PsycInfo), Web of Science and Scopus, numbered as the lines
                                      to run; headings, limits and groups that need a heading are listed apart
     known-lines --known CSV          the known-records lines for the same platforms: DOIs in batches for
-                                     Embase, Web of Science and Scopus, title phrases of a random sample for
-                                     EBSCOhost, which has no DOI field in the method's table
+                                     Embase, Web of Science and Scopus, title phrases in batches for
+                                     EBSCOhost, which has no DOI field in the method's table; every known
+                                     record goes in, and those without a DOI or a usable title are listed
 
 The known-records CSV has a header with the columns id (a PMID or a DOI) and label (free text); doi and title
 columns, where given, save the lookups of `known-lines`.
 
 Global options, before the subcommand: --json prints one JSON object on standard output and the messages on
-standard error; --log FILE appends every query sent, with its date, count and translation, to a JSONL file,
-the raw material of the search log (PRISMA-S item 13: dates and counts as run).
+standard error; --log FILE appends every query `run` sends, with its date, count and translation, to a JSONL
+file, the raw material of the search log (PRISMA-S item 13: dates and counts as run). The queries the other
+commands send to check a strategy (recall, the MeSH counts) are not searches of the review and are not logged.
 Exit codes: 0 done, 2 refused (usage, an unreadable strategy or CSV), 3 a source could not be reached.
 
 Network etiquette: an honest User-Agent and tool name, no e-mail address sent; at most three requests a
 second to NCBI (ten with a free NCBI API key in the environment variable NCBI_API_KEY, sent only to NCBI and
-never printed), one a second to NLM's MeSH and to Crossref (titles of known records PubMed does not hold); up
-to two retries after a 429 or 5xx answer.
+never printed), MeSH included, since it is read through E-utilities; one a second to Crossref (titles of
+known records PubMed does not hold); up to two retries after a 429 or 5xx answer.
 
 Requirements: Python 3.10 or later and requests (python -m pip install requests). The script does not import
 literature.py, whose import loads the PDF libraries; the shared part is a ten-line throttle.
@@ -55,7 +58,6 @@ import datetime
 import html
 import json
 import os
-import random
 import re
 import sys
 import time
@@ -256,10 +258,11 @@ def log(entry):
             f.write(json.dumps(entry, ensure_ascii=False) + '\n')
 
 
-def esearch(query, retmax=0, retstart=0, db='pubmed'):
-    """ESearch: dict with count, ids, translation, warnings (a dict of lists) and problems (the checks of
-    check_translation). An error that ESearch reports in its JSON is raised as Unreachable."""
-    r = eutils('esearch.fcgi', db=db, term=query, retmax=retmax, retstart=retstart, retmode='json')
+def esearch(query, retmax=0):
+    """ESearch in PubMed: dict with count, ids, translation, warnings (a dict of lists) and problems (the checks
+    of check_translation), logged when --log is set. An error that ESearch reports in its JSON is raised as
+    Unreachable."""
+    r = eutils('esearch.fcgi', db='pubmed', term=query, retmax=retmax, retmode='json')
     try:
         res = r.json()['esearchresult']
     except (ValueError, KeyError):
@@ -271,9 +274,8 @@ def esearch(query, retmax=0, retstart=0, db='pubmed'):
            'warnings': {k: v for k, v in (res.get('warninglist') or {}).items() if v},
            'errors': {k: v for k, v in (res.get('errorlist') or {}).items() if v}}
     out['problems'] = check_translation(query, out)
-    if db == 'pubmed' and retstart == 0:
-        log({'db': db, 'query': query, 'count': out['count'], 'translation': out['translation'],
-             'problems': out['problems']})
+    log({'db': 'pubmed', 'query': query, 'count': out['count'], 'translation': out['translation'],
+         'problems': out['problems']})
     return out
 
 
@@ -398,8 +400,8 @@ def to_pmid(identifier):
     """PMID of a known record given as PMID or DOI; '' when PubMed does not hold it."""
     if identifier.isdigit():
         return identifier
-    doi = identifier.lower().removeprefix('https://doi.org/')
-    if not DOI.match(doi):
+    doi = clean_doi(identifier)
+    if not doi:
         raise Refused(f'{identifier} is neither a PMID nor a DOI')
     res = esearch_quiet(f'"{doi}"[doi]', 5)
     return res['ids'][0] if res['count'] == 1 else ''
@@ -710,8 +712,6 @@ def cmd_run(a):
             out.append({'n': i, 'line': label, 'count': res['count'], 'problems': '; '.join(res['problems'])})
         say(f'PubMed, {datetime.date.today():%d %B %Y}')
         print_table(out, ['n', 'line', 'count', 'problems'])
-        if a.translation:
-            say('\nTranslation of the last line:\n' + res['translation'])
         return {'date': str(datetime.date.today()), 'lines': out, 'translation': res['translation']}
     if not a.query:
         raise Refused('run needs a QUERY or --strategy FILE')
@@ -758,12 +758,6 @@ def cmd_mesh(a):
     return {'headings': out}
 
 
-def pick(ids, read, sample, rng):
-    """All of `ids` when they are at most `read`, else a random sample of `sample` (all of them when fewer)."""
-    ids = list(ids)
-    return ids if len(ids) <= read else rng.sample(ids, min(sample, len(ids)))
-
-
 def cmd_translate(a):
     lines = read_strategy(a.strategy)
     out, notes = translate_strategy(lines)
@@ -806,25 +800,28 @@ def cmd_known_lines(a):
     lines['embase'] = [' OR '.join(f"'{d}':do" for d in b) for b in batches]
     lines['wos'] = ['DO=(' + ' OR '.join(f'"{d}"' for d in b) + ')' for b in batches]
     lines['scopus'] = [' OR '.join(f'DOI({d})' for d in b) for b in batches]
-    with_phrase = sorted((r for r in rows if title_phrase(r['title'])), key=lambda r: r['id'])
-    chosen = with_phrase if not a.sample else pick(with_phrase, a.sample, a.sample, random.Random(a.seed))
-    chosen = sorted(chosen, key=lambda r: r['title'].lower())
-    lines['ebsco'] = [' OR '.join(f'TI "{title_phrase(r["title"])}"' for r in chosen)] if chosen else []
+    # Every known record with a usable title phrase, in batches as the DOIs are: the librarian checks them all.
+    with_phrase = sorted((r for r in rows if title_phrase(r['title'])), key=lambda r: r['title'].lower())
+    lines['ebsco'] = [' OR '.join(f'TI "{title_phrase(r["title"])}"' for r in with_phrase[i:i + a.batch])
+                      for i in range(0, len(with_phrase), a.batch)]
     no_doi = [r['id'] for r in rows if not r['doi']]
+    no_phrase = [r['id'] for r in rows if not title_phrase(r['title'])]
     text = [f'Known-records lines from {a.known} ({len(rows)} records): {len(dois)} DOIs in {len(batches)} '
             f'batches; records without a DOI: {len(no_doi)}']
     for platform in ('embase', 'wos', 'scopus'):
         text.append(f'\n## {PLATFORMS[platform]}')
         text += [f'K{i}: {line}' for i, line in enumerate(lines[platform], 1)]
-    text.append(f'\n## {PLATFORMS["ebsco"]}, title phrases of {len(chosen)} of the {len(with_phrase)} records '
-                f'with a usable title' + (f' (random sample, seed {a.seed})' if len(chosen) < len(with_phrase) else ''))
-    text += [f'KT: {line}' for line in lines['ebsco']]
-    text.append('\nRecords of the title-phrase line:')
-    text += [f'- {r["id"]} | {r["label"]} | {title_phrase(r["title"])}' for r in chosen]
+    text.append(f'\n## {PLATFORMS["ebsco"]}, title phrases of the {len(with_phrase)} records with a usable title')
+    text += [f'KT{i}: {line}' for i, line in enumerate(lines['ebsco'], 1)]
+    text.append('\nRecords of the title-phrase lines:')
+    text += [f'- {r["id"]} | {r["label"]} | {title_phrase(r["title"])}' for r in with_phrase]
     if no_doi:
         text.append('\nRecords without a DOI, absent from the DOI lines: ' + ', '.join(no_doi))
+    if no_phrase:
+        text.append('\nRecords without a usable title phrase, absent from the EBSCOhost lines: ' + ', '.join(no_phrase))
     write_text('\n'.join(text) + '\n', a.out)
-    return {'dois': len(dois), 'lines': lines, 'ebsco_records': [r['id'] for r in chosen], 'no_doi': no_doi}
+    return {'dois': len(dois), 'lines': lines, 'ebsco_records': [r['id'] for r in with_phrase], 'no_doi': no_doi,
+            'no_phrase': no_phrase}
 
 
 def cmd_recall(a):
@@ -863,13 +860,12 @@ def main(argv=None):
                 stream.reconfigure(encoding='utf-8')
     p = argparse.ArgumentParser(prog='search_strategy.py', description=__doc__.split('\n\n')[0])
     p.add_argument('--json', action='store_true', help='one JSON object on standard output')
-    p.add_argument('--log', help='append every executed query to this JSONL file')
+    p.add_argument('--log', help='append every query run sends to this JSONL file')
     sub = p.add_subparsers(dest='command', required=True)
 
     s = sub.add_parser('run', help='count, translation and warnings of a query or of every strategy line')
     s.add_argument('query', nargs='?')
     s.add_argument('--strategy')
-    s.add_argument('--translation', action='store_true', help='print the translation of the last line')
 
     s = sub.add_parser('fetch', help='PubMed records as JSONL')
     s.add_argument('pmids', nargs='*')
@@ -890,11 +886,8 @@ def main(argv=None):
 
     s = sub.add_parser('known-lines', help='known-records lines for Embase, EBSCOhost, Web of Science, Scopus')
     s.add_argument('--known', required=True)
-    s.add_argument('--batch', type=int, default=50, help='DOIs per line')
-    s.add_argument('--sample', type=int, default=30, help='records in the title-phrase line (0: all)')
-    s.add_argument('--seed', type=int, default=1)
+    s.add_argument('--batch', type=int, default=50, help='DOIs or title phrases per line')
     s.add_argument('--out', help='write the lines to this UTF-8 file')
-
 
     a = p.parse_args(argv)
     JSON, LOG = a.json, a.log

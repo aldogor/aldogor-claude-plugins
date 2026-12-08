@@ -1,10 +1,10 @@
 # Search strategies for systematic and scoping reviews
 
-How to build the search strategy of a review, or review an existing one, as the Cochrane Handbook describes it in chapter 4 ([Lefebvre et al., 2024](https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-04)), checked with PRESS ([McGowan et al., 2016](https://doi.org/10.1016/j.jclinepi.2016.01.021)) and reported with PRISMA-S ([Rethlefsen et al., 2021](https://doi.org/10.1186/s13643-020-01542-z)). Selection and deduplication are outside it.
+How to build the search strategy of a review, or review an existing one, as the Cochrane Handbook describes it in chapter 4 ([Lefebvre et al., 2024](https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-04)), checked with PRESS ([McGowan et al., 2016](https://doi.org/10.1016/j.jclinepi.2016.01.021)) and reported with PRISMA-S ([Rethlefsen et al., 2021](https://doi.org/10.1186/s13643-020-01542-z)). Deduplication is done in the review's reference manager or screening tool, and screening follows `screening.md`.
 
 ## Who does what
 
-Claude builds the PubMed strategy and runs it through the script, writes the lines for the other databases and keeps the search log. The user decides which records are eligible, runs the lines on the subscription platforms, saves each platform's export and search history in `exports/`, and has the strategy peer reviewed by a librarian. Claude runs the platforms itself in the user's browser, following `platforms.md`, only where the library has confirmed that the institution's licence allows an AI agent to search the platform: Scopus's terms bar automated tools that search or extract and admit AI tools only under conditions ([Elsevier, Scopus terms](https://www.elsevier.com/legal/elsevier-website-terms-and-conditions/elsevier-scopus-terms-and-conditions), sections 1.1 and 1.2), and the other vendors' terms bind the institution in the same way. The review reports Claude's part in the slot "AI use" of `search-templates.md`, as the joint position statement of Cochrane, Campbell, JBI and the Collaboration for Environmental Evidence asks ([Flemyng et al., 2025](https://doi.org/10.11124/JBIES-25-00480)).
+Claude builds the PubMed strategy and runs it through the script, writes the lines for the other databases and keeps the search log. The user decides which records are eligible, runs the lines on the subscription platforms, saves each platform's export and search history in `exports/`, and has the strategy peer reviewed by a librarian. Claude runs the platforms itself in the user's browser only under the licence condition of `platforms.md`, and as that file says. The review reports Claude's part in the slot "AI use" of `search-templates.md`, as the joint position statement of Cochrane, Campbell, JBI and the Collaboration for Environmental Evidence asks ([Flemyng et al., 2025](https://doi.org/10.11124/JBIES-25-00480)).
 
 Three rules hold throughout, because language models invent headings ([Wang et al., 2023](https://doi.org/10.1145/3539618.3591703) found that 55-66% of the MeSH terms ChatGPT generated do not exist):
 
@@ -22,7 +22,7 @@ Everything lives in one folder for the review (in Claude Code, the project's own
 
 - `strategy.txt`: one named line per concept block and a final line that combines them, in the format of `scripts/search_strategy.py` (its docstring). Each version that is run is kept with its date.
 - `known.csv`: the relevant records already known, with the columns id (PMID or DOI) and label, and doi and title where they are at hand.
-- `log.jsonl`: every query the script sent, written by `--log`.
+- `log.jsonl`: every query `run` sent, written by `--log`.
 - `exports/`: each platform's export of the final result and its search history, named by database.
 - The search log and the PRESS and PRISMA-S forms, from `search-templates.md`.
 
@@ -104,6 +104,6 @@ The JBI three-step search ([Aromataris et al., 2024](https://doi.org/10.46658/JB
 
 ## The script
 
-In Claude Code, `scripts/search_strategy.py` in this skill's folder runs PubMed through E-utilities and MeSH (`run`, `mesh`, `fetch`, `recall`) and writes what is run on the subscription platforms (`translate`, `known-lines`). Its docstring and `--help` describe the commands. It needs `python -m pip install requests`. With `--log` every query goes into the log with its date and count. A free NCBI API key in the environment variable `NCBI_API_KEY` raises the rate limit. The tests run offline: `python -m pytest scripts/test_search_strategy.py`.
+In Claude Code, `scripts/search_strategy.py` in this skill's folder runs PubMed through E-utilities and MeSH (`run`, `mesh`, `fetch`, `recall`) and writes what is run on the subscription platforms (`translate`, `known-lines`). Its docstring and `--help` describe the commands. It needs `python -m pip install requests`. With `--log` every query `run` sends goes into the log with its date and count. A free NCBI API key in the environment variable `NCBI_API_KEY` raises the rate limit. The tests run offline: `python -m pytest scripts/test_search_strategy.py`.
 
 In claude.ai chat the script does not run. `PubMed:search_articles` gives counts, and `PubMed:get_article_metadata` gives records. The MeSH lookup, the recall check and the translation are left for Claude Code, and the chat says which steps were not done.

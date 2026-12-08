@@ -8,17 +8,17 @@ this script changes with them, in the same commit. It reads the repository and c
   - the main branch is named main;
   - git: commits ahead of or behind the upstream (after `git fetch` with --fetch), uncommitted changes,
     stashes, and local branches already merged into the main branch;
-  - JOURNAL.md, when present, ends with one open list (`## Open` or `## Aperto`) rather than a list at the end
-    of each entry (`### Open as of`, `### Aperto al`), and its latest entry, from 28 September 2026 on, closes
-    with its Opened and closed line (`Opened: ...; closed: ...`, `Aperti: ...; chiusi: ...`);
-  - no TODO.md and no CHANGELOG.md: the open list is the journal's, and git is the changelog;
+  - no JOURNAL.md: CLAUDE.md holds the project's state and its open list (`## Open`), the commit messages its
+    history, and a journal left from the older convention is reported as one to retire;
+  - no TODO.md and no CHANGELOG.md: the open list is CLAUDE.md's, and git is the changelog;
   - `.env` is not tracked and is ignored;
-  - the literature folder (literature/ or docs/literature/), when present, holds bibliography.json (a folder
-    that keeps the older bibliography.csv is converted once), git tracks no other file of it, and the
-    .gitignore keeps its PDFs and texts local;
+  - the literature folder (literature/ or docs/literature/), when present, holds bibliography.json, git tracks
+    no other file of it, and the .gitignore keeps its PDFs and texts local;
   - the claude.ai chat exports: a project repository holds archive/chat-export-claude-ai/ only as an untracked
-    working folder while its chats are distilled into the journal (aldogor-claude-setup keeps its own archive),
-    and a public repository tracks JOURNAL.md or TODO.md only when they are written for the public;
+    working folder while what its chats settled is carried into CLAUDE.md and the project's documents
+    (aldogor-claude-setup keeps its own archive);
+  - a public repository tracks no CLAUDE.md holding the open list, and JOURNAL.md or TODO.md only when they are
+    written for the public;
   - publication: a public version is published from an include-list (publish.txt) into a sibling clone with
     aldogor-share's publish script, so an exclude-list (public_exclude.txt) or a remote named public in the
     working clone is the older model;
@@ -47,7 +47,7 @@ Usage:
   python check_project.py [PATH] [--fetch] [--no-github]
 
 PATH defaults to the working directory (any folder inside the repository). --no-github skips the visibility
-lookup through the gh CLI. The first line gives the repository's state (branch, practice, remote, journal) and
+lookup through the gh CLI. The first line gives the repository's state (branch, practice, remote) and
 the number of words of CLAUDE.md, which is information and never a finding: the file loads into every session
 of the project. Every finding is one line; the exit code is 0 whether or not there are findings.
 Runs with Python 3.10 or later on Windows, macOS and Linux, with git on the PATH.
@@ -66,12 +66,8 @@ SETUP_REPO = "aldogor-claude-setup"
 ARCHIVE = "archive/chat-export-claude-ai"
 PRACTICE = re.compile(r"(?:Git practice|Pratica git)\s*:\s*\**\s*(\w+)", re.I)
 PRACTICE_NAMES = {"research": "research", "ricerca": "research", "development": "development", "sviluppo": "development", "shared": "shared", "condiviso": "shared", "condivisa": "shared"}
-OLD_LIST = re.compile(r"^### (Open as of|Aperto al)\b", re.M)
-NEW_LIST = re.compile(r"^## (Open|Aperto)\s*$", re.M)
-ENTRY = re.compile(r"^## (\d{4}-\d{2}-\d{2})\b.*$", re.M)
-CLOSING_LINE = re.compile(r"^\s*(?:-\s*)?(Opened|Closed|Aperti|Chiusi)\s*:", re.I | re.M)
-# The date from which each journal entry closes with its Opened and closed line.
-CLOSING_LINE_SINCE = "2026-09-28"
+# The open list that ends a project's CLAUDE.md, the project's private state.
+OPEN_LIST = re.compile(r"^## (Open|Aperto)\s*$", re.M)
 LITERATURE_DIRS = ("literature", "docs/literature")
 # The top-level folders of the standard layout: the vocabulary of a repository (docs, literature, data, outputs,
 # scripts, tests, archive) and the folders that development stacks bring. Any other tracked top-level folder is
@@ -154,65 +150,15 @@ def practice(repo: pathlib.Path) -> str:
     return PRACTICE_NAMES.get(m.group(1).lower(), m.group(1).lower()) if m else "-"
 
 
-def journal_form(text: str | None) -> str:
-    """one list, N old lists, no open list, or - when the repository has no journal."""
-    if text is None:
-        return "-"
-    old = len(OLD_LIST.findall(text))
-    if old:
-        return plural(old, "old list")
-    return "one list" if NEW_LIST.search(text) else "no open list"
-
-
-def latest_entry_without_closing_line(text: str) -> str | None:
-    """The date of the journal's latest entry when it lacks its Opened and closed line, else None.
-
-    Entries dated before CLOSING_LINE_SINCE predate the convention and are not reported."""
-    entries = list(ENTRY.finditer(text))
-    if not entries:
-        return None
-    last = entries[-1]
-    end = NEW_LIST.search(text, last.end())
-    body = text[last.end():end.start() if end else len(text)]
-    date = last.group(1)
-    return date if date >= CLOSING_LINE_SINCE and not CLOSING_LINE.search(body) else None
-
-
-# A path named in the journal's header: in backticks, or bare with a document's extension. URLs are not paths.
-HEADER_PATH = re.compile(r"`([^`\s]+)`|(?<![\w/:.-])((?:[\w.-]+/)*[\w-]+\.(?:md|qmd|docx|xlsx|pdf|tex|csv|txt|ya?ml|json))\b")
-
-
-def journal_header_missing(text: str, repo: pathlib.Path) -> list[str]:
-    """The files or folders the journal's header names (the text before its first section) that do not exist.
-
-    The header says where consolidated decisions live; a canonical document renamed or removed leaves it pointing
-    nowhere. A backticked token counts as a path only when it has a slash or a file extension."""
-    first = re.search(r"^## ", text, re.M)
-    header = text[:first.start()] if first else text
-    missing = []
-    for match in HEADER_PATH.finditer(header):
-        token = (match.group(1) or match.group(2)).rstrip(".,;:)")
-        if "://" in token or not ("/" in token or re.search(r"\.\w{1,5}$", token)):
-            continue
-        if not (repo / token).exists() and token not in missing:
-            missing.append(token)
-    return missing
-
-
 def literature_findings(repo: pathlib.Path) -> list[str]:
-    """The literature folder against its convention: bibliography.json present, nothing else tracked, texts ignored.
-    A folder that still keeps the older bibliography.csv is reported once, as a conversion to run."""
+    """The literature folder against its convention: bibliography.json present, nothing else tracked, texts ignored."""
     out = []
     for rel in LITERATURE_DIRS:
         if not (repo / rel).is_dir():
             continue
-        if (repo / rel / "bibliography.json").is_file():
-            pass
-        elif (repo / rel / "bibliography.csv").is_file():
-            out.append(f"{rel}/ keeps the older bibliography.csv: turn it into bibliography.json with `literature.py convert` (aldogor-research)")
-        else:
-            out.append(f"{rel}/ has no bibliography.json: convert it with aldogor-research's literature script")
-        others = [f for f in tracked(repo, rel) if f not in (f"{rel}/bibliography.json", f"{rel}/bibliography.csv")]
+        if not (repo / rel / "bibliography.json").is_file():
+            out.append(f"{rel}/ has no bibliography.json: build it with aldogor-research's literature script")
+        others = [f for f in tracked(repo, rel) if f != f"{rel}/bibliography.json"]
         if others:
             out.append(f"{plural(len(others), 'file')} of {rel}/ tracked by git besides bibliography.json: untrack them (git rm --cached)")
         if not ignored(repo, f"{rel}/any.pdf") or not ignored(repo, f"{rel}/any.md"):
@@ -354,15 +300,12 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
     stashes = len(git(repo, "stash", "list").stdout.splitlines())
     base = main_branch(repo)
     merged = [b.strip() for b in git(repo, "branch", "--merged", base, "--format=%(refname:short)").stdout.splitlines() if b.strip() and b.strip() not in (base, branch)]
-    journal_path = repo / "JOURNAL.md"
-    journal_text = journal_path.read_text(encoding="utf-8", errors="replace") if journal_path.is_file() else None
     # A remote named upstream marks a fork: someone else's repository, whose branch names, layout and
     # instruction files are that project's to decide.
     fork = "upstream" in git(repo, "remote").stdout.split()
     # A mirror and a fork are both outside the user's conventions, so the checks below skip them alike.
     foreign = mirror or fork
     named = "mirror" if mirror else "fork" if fork else practice(repo)
-    journal = journal_form(journal_text)
     claude_md = repo / "CLAUDE.md"
     words = str(len(claude_md.read_text(encoding="utf-8", errors="replace").split())) if claude_md.is_file() else "-"
 
@@ -385,19 +328,11 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
         f.append(plural(stashes, "stash"))
     if merged:
         f.append("merged branches not deleted: " + ", ".join(merged))
-    if journal_text is not None:
-        if "old list" in journal:
-            f.append(f"journal: {journal} to convert into one open list at the end")
-        elif journal == "no open list":
-            f.append("journal without an open list at the end")
-        missing = latest_entry_without_closing_line(journal_text)
-        if missing:
-            f.append(f"journal: the entry of {missing} has no Opened and closed line")
-        for path in journal_header_missing(journal_text, repo):
-            f.append(f"journal: its header names {path}, which does not exist")
+    if (repo / "JOURNAL.md").is_file() and not foreign:
+        f.append("journal to retire: move its open list and the decisions a session needs into CLAUDE.md, the evidence a report will need into the project's documents, then delete it or keep it frozen in archive/")
     for name in ("TODO.md", "CHANGELOG.md"):
         if (repo / name).is_file() and not foreign:
-            f.append(f"{name} present: fold it into the journal's open list, or leave the changes to git")
+            f.append(f"{name} present: fold it into the open list at the end of CLAUDE.md, or leave the changes to git")
     if tracked(repo, ".env"):
         f.append(".env tracked by git")
     elif not ignored(repo, ".env"):
@@ -413,11 +348,13 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
     archive_tracked = present and bool(tracked(repo, ARCHIVE))
     if visibility == "public" and tracked(repo, "JOURNAL.md", "TODO.md"):
         f.append("JOURNAL/TODO tracked in a public repo: confirm they are written for the public")
+    if visibility == "public" and tracked(repo, "CLAUDE.md") and OPEN_LIST.search((repo / "CLAUDE.md").read_text(encoding="utf-8", errors="replace")):
+        f.append("CLAUDE.md of a public repo holds the open list: move it to the private side (the lab's CLAUDE.md, or an untracked CLAUDE.local.md)")
     if present and repo.name != SETUP_REPO:
-        f.append("chat archive tracked: distil into the journal, keep knowledge documents in archive/, remove" if archive_tracked else "chat export working folder pending: distil into the journal, then delete")
+        f.append("chat archive tracked: carry what it settled into CLAUDE.md and the project's documents, keep knowledge documents in archive/, remove" if archive_tracked else "chat export working folder pending: carry what it settled into CLAUDE.md and the project's documents, then delete")
     return {
         "repo": repo.name, "branch": branch, "practice": named, "remote": remote, "visibility": visibility,
-        "journal": journal, "archive": ("tracked" if archive_tracked else "untracked") if present else "-",
+        "archive": ("tracked" if archive_tracked else "untracked") if present else "-",
         "claude_words": words, "findings": f,
     }
 
@@ -431,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     # A Windows console on cp1252 cannot print every character: replace what it lacks, never crash.
     sys.stdout.reconfigure(errors="replace")
     row = check(pathlib.Path(args.path), visibility="remote-unknown" if args.no_github else None, fetch=args.fetch)
-    print(f"{row['repo']}: branch {row['branch']}, practice {row['practice']}, remote {row['remote']}, journal {row['journal']}, CLAUDE.md words {row['claude_words']}")
+    print(f"{row['repo']}: branch {row['branch']}, practice {row['practice']}, remote {row['remote']}, CLAUDE.md words {row['claude_words']}")
     for line in row["findings"]:
         print(f"- {line}")
     if not row["findings"]:

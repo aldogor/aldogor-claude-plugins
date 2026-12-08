@@ -24,13 +24,13 @@ out of the message and reported: the skill puts a Markdown extract next to it.
           inside the packet, the message as one JSON user event on stdin, the answer taken from the final
           `result` event into out/gemini.md. Antigravity may still write in its working folder without asking:
           the folder is a copy for that reason, and `run` hashes every packet file before and after and reports
-          any change.
+          any change. Antigravity keeps only the first AGY_MAX_MESSAGE_BYTES of a message and cuts the rest
+          silently, so `run` refuses a longer message and names the files that would not fit.
 
 Usage:
   python second_opinion.py new SCRATCHPAD SLUG
   python second_opinion.py check [--reviewers gemini]
-  python second_opinion.py run RUN [--reviewers gemini] [--model NAME=MODEL] [--effort NAME=LEVEL]
-                               [--timeout SECONDS] [--dry-run]
+  python second_opinion.py run RUN [--reviewers gemini] [--model NAME=MODEL] [--timeout SECONDS] [--dry-run]
   python second_opinion.py export RUN
   python second_opinion.py import RUN REVIEWER FILE
 
@@ -40,7 +40,7 @@ as out/REVIEWER.md, refusing a reply too short to be a review or a draft.
 
 `new` prints the run folder it created. `run` writes out/run.json (per reviewer: status, exit code, seconds,
 answer file; the packet files left out of the message, and those that changed) and prints a summary; it exits 1 when no reviewer produced an
-answer. `--model` and `--effort` override a reviewer's defaults and may be repeated. No key or password passes
+answer. `--model` overrides a reviewer's default model (its slug carries the thinking level) and may be repeated. No key or password passes
 through this script: each tool keeps its own sign-in. Python 3.10 or later, standard library only, on Windows,
 macOS and Linux.
 """
@@ -73,29 +73,39 @@ DEFAULT_TIMEOUT = 1200  # seconds per reviewer; a long deck at high effort can t
 STATUS_TIMEOUT = 60  # seconds for a sign-in check
 MIN_ANSWER_CHARS = 200  # a pasted reply shorter than this is a fragment of the copy, not a review or a draft
 
+# The longest message Antigravity passes to the model whole, in UTF-8 bytes of the message (before the JSON
+# wrapping of agy_stdin). Measured on agy 1.5.26 on 8 December 2026: three messages of 303,341, 386,341 and
+# 443,231 bytes, one of them made of two-byte letters, each reached the model as its first 191,582 bytes followed
+# by "<truncated N bytes>", while the event stream and the exit code reported success. A newer agy may move it:
+# re-measure by sending numbered lines longer than this and reading N in the marker the model quotes back.
+AGY_MAX_MESSAGE_BYTES = 191_582
+# The marker Antigravity puts where it cut the message; a model that saw it usually quotes it in its answer.
+TRUNCATION_MARKER = re.compile(r"<truncated \d+ bytes>")
+
 
 @dataclasses.dataclass(frozen=True)
 class Reviewer:
     """How to run one outside reviewer.
 
-    build(exe, packet, answer, model, effort) returns the command line; `stdin_format` turns the message into
+    build(exe, packet, answer, model) returns the command line; `stdin_format` turns the message into
     what the tool reads on stdin; `parse_stdout` turns the tool's stdout into the answer. `status` is the command
     that exits 0 when the tool is installed and signed in, and `status_lists_models` says that its output lists
     the model names, so check can confirm the default model is among them; `install` is what the user runs to
-    get there.
+    get there. `max_message_bytes` is the longest message, in UTF-8 bytes, the tool passes on whole (None when
+    no limit is known); `run` refuses a longer one.
     """
 
     name: str
     label: str
     executable: str
-    build: Callable[[str, pathlib.Path, pathlib.Path, str | None, str | None], list[str]]
+    build: Callable[[str, pathlib.Path, pathlib.Path, str | None], list[str]]
     stdin_format: Callable[[str], str]
     parse_stdout: Callable[[str], str]
     status: Callable[[str], list[str]]
     install: str
     model: str | None = None
-    effort: str | None = None
     status_lists_models: bool = False
+    max_message_bytes: int | None = None
 
 
 def find_executable(rev: Reviewer) -> str | None:
@@ -103,17 +113,16 @@ def find_executable(rev: Reviewer) -> str | None:
     return shutil.which(rev.executable)
 
 
-def agy_command(exe: str, packet: pathlib.Path, answer: pathlib.Path, model: str | None, effort: str | None) -> list[str]:
-    """`agy` in stream-json mode, the only headless mode that reads the prompt from stdin, which has no length
-    limit (`-p` puts it on the command line, and plain text on stdin is ignored). Stream-json input requires
-    stream-json output and refuses `-p`. Antigravity takes its working folder from the current directory, which
+def agy_command(exe: str, packet: pathlib.Path, answer: pathlib.Path, model: str | None) -> list[str]:
+    """`agy` in stream-json mode, the only headless mode that reads the prompt from stdin (`-p` puts it on the
+    command line, and plain text on stdin is ignored). Stdin carries a message of any length, but Antigravity
+    passes only its first AGY_MAX_MESSAGE_BYTES to the model, so run_all refuses a longer one. Stream-json input
+    requires stream-json output and refuses `-p`. Antigravity takes its working folder from the current directory, which
     run_reviewer sets to the packet; the model slug comes from `agy models` (an unknown slug is an error, never a
     silent fallback)."""
     argv = [exe, "--input-format", "stream-json", "--output-format", "stream-json"]
     if model:
         argv += ["--model", model]
-    if effort:
-        argv += ["--effort", effort]
     return argv
 
 
@@ -147,11 +156,10 @@ REVIEWERS: dict[str, Reviewer] = {
         status=lambda exe: [exe, "models"],
         install="the Antigravity CLI from https://antigravity.google/docs/getting-started, then `agy` once in a terminal to sign in (Google account)",
         # Gemini 4 Neon, Google's planner model, at high thinking; `check` lists the others (`--model
-        # gemini=gemini-4-neon-xhigh` for a long protocol). The slug carries the thinking level, so no separate
-        # effort.
+        # gemini=gemini-4-neon-xhigh` for a long protocol). The slug carries the thinking level.
         model="gemini-4-neon-high",
-        effort=None,
         status_lists_models=True,
+        max_message_bytes=AGY_MAX_MESSAGE_BYTES,
     ),
 }
 
@@ -285,6 +293,25 @@ def compose_message(packet: pathlib.Path) -> tuple[str, list[str]]:
     other file of the packet (a folder put beside files/ never reaches the reviewers), so the report can say
     what the reviewers did not see.
     """
+    sections, skipped = message_sections(packet)
+    return MESSAGE_HEADER + "\n\n" + "\n".join(text for _, text in sections), skipped
+
+
+def files_past_limit(packet: pathlib.Path, limit: int) -> list[str]:
+    """The packet files whose section in the message ends past `limit` UTF-8 bytes: those a tool that cuts the
+    message at that length would deliver in part or not at all, in message order."""
+    sections, _ = message_sections(packet)
+    end = len((MESSAGE_HEADER + "\n\n").encode("utf-8"))
+    past = []
+    for i, (rel, text) in enumerate(sections):
+        end += len(text.encode("utf-8")) + (1 if i else 0)  # sections are joined by one newline
+        if end > limit:
+            past.append(rel)
+    return past
+
+
+def message_sections(packet: pathlib.Path) -> tuple[list[tuple[str, str]], list[str]]:
+    """The sections of the message as (path, text) in message order, and the packet files left out of it."""
     sections, skipped = [], []
     paths = [packet / "prompt.md", packet / "context.md", *sorted(p for p in (packet / "files").rglob("*") if p.is_file())]
     sent = set(paths)
@@ -294,25 +321,42 @@ def compose_message(packet: pathlib.Path) -> tuple[str, list[str]]:
             continue
         rel = path.relative_to(packet).as_posix()
         try:
-            sections.append(f"===== {rel} =====\n{path.read_text(encoding='utf-8').strip()}\n")
+            sections.append((rel, f"===== {rel} =====\n{path.read_text(encoding='utf-8').strip()}\n"))
         except UnicodeDecodeError:
             skipped.append(rel)
-    return MESSAGE_HEADER + "\n\n" + "\n".join(sections), skipped
+    return sections, skipped
 
 
-def run_reviewer(rev: Reviewer, run: pathlib.Path, message: str, model: str | None, effort: str | None, timeout: float) -> dict:
+def oversize(packet: pathlib.Path, message: str, names: list[str], reviewers: dict[str, Reviewer]) -> list[str]:
+    """One line per named reviewer whose tool would cut this message: its limit, the message's size, and the
+    files that would not reach it whole. Empty when every reviewer takes the message whole."""
+    size = len(message.encode("utf-8"))
+    lines = []
+    for n in names:
+        limit = reviewers[n].max_message_bytes
+        if limit is not None and size > limit:
+            lines.append(
+                f"{n}: the message is {size:,} bytes and {reviewers[n].label} passes on only the first {limit:,}; "
+                f"would not arrive whole: {', '.join(files_past_limit(packet, limit))}"
+            )
+    return lines
+
+
+def run_reviewer(rev: Reviewer, run: pathlib.Path, message: str, model: str | None, timeout: float) -> dict:
     """Runs one reviewer on run/packet with the message on stdin and returns its record for run.json.
 
     The answer lands in out/<name>.md and the log (command, exit code, stderr and stdout) in out/<name>.log.
-    Status is "ok", "empty" (exit 0 but no answer), "failed", "timeout" or "not installed".
+    Status is "ok", "empty" (exit 0 but no answer), "failed", "timeout" or "not installed". An answer that
+    quotes Antigravity's truncation marker is "failed" too, with a detail saying so: the reviewer saw only part
+    of the material, though the tool reported success.
     """
     packet, out = run / "packet", run / "out"
     answer, log = out / f"{rev.name}.md", out / f"{rev.name}.log"
-    record = {"reviewer": rev.name, "label": rev.label, "model": model, "effort": effort, "answer": None}
+    record = {"reviewer": rev.name, "label": rev.label, "model": model, "answer": None}
     exe = find_executable(rev)
     if not exe:
         return {**record, "status": "not installed", "detail": f"install: {rev.install}"}
-    argv = rev.build(exe, packet, answer, model, effort)
+    argv = rev.build(exe, packet, answer, model)
     answer.unlink(missing_ok=True)  # an answer left by an earlier run in this folder must not pass for a new one
     start = time.monotonic()
     try:
@@ -329,32 +373,41 @@ def run_reviewer(rev: Reviewer, run: pathlib.Path, message: str, model: str | No
         f"--- stderr ---\n{stderr}\n--- stdout ---\n{stdout}\n",
         encoding="utf-8",
     )
-    has_answer = answer.is_file() and answer.read_text(encoding="utf-8", errors="replace").strip() != ""
+    text = answer.read_text(encoding="utf-8", errors="replace") if answer.is_file() else ""
+    has_answer = text.strip() != ""
+    extra = {}
     if timed_out:
         status = "timeout"
     elif code != 0:
         status = "failed"
+    elif TRUNCATION_MARKER.search(text):
+        status = "failed"
+        extra = {"detail": "the answer reports the message truncated: the reviewer saw only part of the packet"}
     else:
         status = "ok" if has_answer else "empty"
-    return {**record, "status": status, "exit_code": code, "seconds": seconds, "answer": answer.name if has_answer else None, "log": log.name}
+    return {**record, "status": status, "exit_code": code, "seconds": seconds, "answer": answer.name if has_answer else None, "log": log.name, **extra}
 
 
-def run_all(run: pathlib.Path, names: list[str], models: dict[str, str], efforts: dict[str, str], timeout: float, reviewers: dict[str, Reviewer] = REVIEWERS) -> dict:
+def run_all(run: pathlib.Path, names: list[str], models: dict[str, str], timeout: float, reviewers: dict[str, Reviewer] = REVIEWERS) -> dict:
     """Runs the named reviewers in parallel on run/packet and writes out/run.json.
 
-    The message is composed once, so every reviewer receives the same one. The packet is hashed before and
-    after: a reviewer that wrote into its working folder shows up under packet_changes, and the report to the
-    user says so.
+    The message is composed once, so every reviewer receives the same one. A message longer than a named
+    reviewer's tool passes on stops the run before anything is sent, naming the files that would not arrive
+    whole. The packet is hashed before and after: a reviewer that wrote into its working folder shows up under
+    packet_changes, and the report to the user says so.
     """
     packet = run / "packet"
     if not (packet / "prompt.md").is_file():
         raise SystemExit(f"no packet/prompt.md in {run}: build the packet first")
-    (run / "out").mkdir(exist_ok=True)
     message, skipped = compose_message(packet)
+    too_long = oversize(packet, message, names, reviewers)
+    if too_long:
+        raise SystemExit("nothing sent. " + "\n".join(too_long) + "\nSend extracts or one section at a time.")
+    (run / "out").mkdir(exist_ok=True)
     before = hash_tree(packet)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(names) or 1) as pool:
         futures = [
-            pool.submit(run_reviewer, reviewers[n], run, message, models.get(n, reviewers[n].model), efforts.get(n, reviewers[n].effort), timeout)
+            pool.submit(run_reviewer, reviewers[n], run, message, models.get(n, reviewers[n].model), timeout)
             for n in names
         ]
         results = [f.result() for f in futures]
@@ -363,7 +416,7 @@ def run_all(run: pathlib.Path, names: list[str], models: dict[str, str], efforts
     return report
 
 
-def dry_run(run: pathlib.Path, names: list[str], models: dict[str, str], efforts: dict[str, str], reviewers: dict[str, Reviewer] = REVIEWERS) -> list[str]:
+def dry_run(run: pathlib.Path, names: list[str], models: dict[str, str], reviewers: dict[str, Reviewer] = REVIEWERS) -> list[str]:
     """The command lines run would execute, one per reviewer, the size of the message and the files it would
     leave out, with nothing run or written."""
     message, skipped = compose_message(run / "packet")
@@ -371,8 +424,9 @@ def dry_run(run: pathlib.Path, names: list[str], models: dict[str, str], efforts
     for n in names:
         rev = reviewers[n]
         exe = find_executable(rev) or rev.executable
-        argv = rev.build(exe, run / "packet", run / "out" / f"{n}.md", models.get(n, rev.model), efforts.get(n, rev.effort))
-        lines.append(f"{n}: (in {run / 'packet'}) {subprocess.list2cmdline(argv)} < message of {len(message)} characters on stdin")
+        argv = rev.build(exe, run / "packet", run / "out" / f"{n}.md", models.get(n, rev.model))
+        lines.append(f"{n}: (in {run / 'packet'}) {subprocess.list2cmdline(argv)} < message of {len(message.encode('utf-8')):,} bytes on stdin")
+    lines += [f"run would refuse it. {line}" for line in oversize(run / "packet", message, names, reviewers)]
     if skipped:
         lines.append("not sent (outside files/, or not UTF-8 text): " + ", ".join(skipped))
     return lines
@@ -423,7 +477,7 @@ def import_answer(run: pathlib.Path, name: str, source: pathlib.Path) -> pathlib
 
 
 def pairs(values: list[str] | None, known: dict[str, Reviewer]) -> dict[str, str]:
-    """NAME=VALUE options (--model, --effort) as a dict, rejecting reviewer names that do not exist."""
+    """NAME=VALUE options (--model) as a dict, rejecting reviewer names that do not exist."""
     result = {}
     for item in values or []:
         name, sep, value = item.partition("=")
@@ -453,7 +507,6 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("run")
     p_run.add_argument("--reviewers", default=",".join(REVIEWERS))
     p_run.add_argument("--model", action="append", help="NAME=MODEL, e.g. gemini=gemini-4-neon-xhigh")
-    p_run.add_argument("--effort", action="append", help="NAME=LEVEL, e.g. gemini=xhigh")
     p_run.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     p_run.add_argument("--dry-run", action="store_true")
     p_export = sub.add_parser("export", help="write the packet as one file to paste into a web app")
@@ -485,11 +538,11 @@ def main(argv: list[str] | None = None) -> int:
         print(import_answer(run, args.reviewer, pathlib.Path(args.file)))
         return 0
     names = names_arg(args.reviewers, REVIEWERS)
-    models, efforts = pairs(args.model, REVIEWERS), pairs(args.effort, REVIEWERS)
+    models = pairs(args.model, REVIEWERS)
     if args.dry_run:
-        print("\n".join(dry_run(run, names, models, efforts)))
+        print("\n".join(dry_run(run, names, models)))
         return 0
-    report = run_all(run, names, models, efforts, args.timeout)
+    report = run_all(run, names, models, args.timeout)
     for r in report["reviewers"]:
         print(f"{r['reviewer']}: {r['status']}" + (f", {r['seconds']} s" if "seconds" in r else "") + (f", answer in out/{r['answer']}" if r["answer"] else "") + (f" ({r['detail']})" if "detail" in r else ""))
     if report["not_sent"]:

@@ -9,7 +9,6 @@ import argparse
 import csv
 import json
 import os
-import shutil
 import sys
 from urllib.parse import parse_qs, urlparse
 
@@ -86,13 +85,13 @@ def test_tokens_normalise_spelling_variants():
     assert lit.tokens('Behaviour meta-analysis Effects') == lit.tokens('behavior metaanalysis effect')
 
 
-def test_containment_and_pair_containment():
+def test_containment_and_pairs_found():
     title = 'Social media addiction and psychological distress'
     assert lit.containment(title, 'a study of social media addiction and psychological distress in adults') == 1.0
     # the same words in another order: every word is there, few of the word pairs are
     shuffled = 'distress psychological and addiction media social'
     assert lit.containment(title, shuffled) == 1.0
-    assert lit.pair_containment(title, shuffled) < 0.5
+    assert lit.pairs_found(title, shuffled) < 0.5
 
 
 def test_title_accepted_rule():
@@ -507,11 +506,9 @@ def test_add_distinguishes_an_unknown_doi_from_an_unreachable_source(tmp_path, m
     monkeypatch.setattr(lit, 'crossref', lambda doi: None)
     monkeypatch.setattr(lit, 'epmc_meta', lambda doi: None)
     monkeypatch.setattr(lit, 'FAILED', set())
-    monkeypatch.setattr(lit, 'doiorg_meta', lambda doi: (None, 'unregistered'))
-    assert lit.main(['--lib', str(lib), 'add', '10.5555/unknown']) == 2
+    assert lit.main(['--lib', str(lib), 'add', '10.5555/unknown']) == 2         # both answered: no record
     monkeypatch.setattr(lit, 'FAILED', {'crossref', 'epmc'})
-    monkeypatch.setattr(lit, 'doiorg_meta', lambda doi: (None, 'unreachable'))
-    assert lit.main(['--lib', str(lib), 'add', '10.5555/unknown']) == 3
+    assert lit.main(['--lib', str(lib), 'add', '10.5555/unknown']) == 3         # neither answered
     assert lit.main(['--lib', str(lib), 'add', 'not-a-doi']) == 2
     assert lit.main(['--lib', str(lib), 'add', '10.5555/ALPHA.2021']) == 2   # already in the library
 
@@ -536,80 +533,14 @@ def test_add_writes_a_new_entry_and_its_markdown(tmp_path, monkeypatch):
     assert lit.header_value(text, 'text_source') == 'summary only (written for the project)'
 
 
-# ---------------------------------------------------------------- convert: the older CSV into the record
-def legacy_library(tmp_path):
-    """A repository whose literature folder still holds the older bibliography.csv (the fixture): Gamma_2020 with
-    its PDF and full-text Markdown, Epsilon_2022 with a Markdown holding the metadata only."""
-    (tmp_path / '.git').mkdir()
-    (tmp_path / '.gitignore').write_text('.env\nliterature/*\n!literature/bibliography.csv\n', encoding='utf-8')
-    lib = tmp_path / 'literature'
-    lib.mkdir()
-    shutil.copy(os.path.join(FIXTURES, lit.LEGACY), lib / lit.LEGACY)
-    (lib / 'Gamma_2020.pdf').write_bytes(b'%PDF-')
-    markdown(lib, 'Gamma_2020', 'full text, PDF (x)')
-    markdown(lib, 'Epsilon_2022', 'metadata only (full text and abstract not retrieved)')
-    return lib
-
-
-def test_convert_turns_the_csv_into_the_record(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(lit, 'JSON', False)
-    lib = legacy_library(tmp_path)
-    assert lit.main(['--json', '--lib', str(lib), 'convert']) == 0
-    result = json.loads(capsys.readouterr().out)
-    assert result['entries'] == 4 and result['abstracts_moved'] == ['Epsilon_2022']
-    assert result['markdown_written'] == ['Bingham_2025', 'Survey_2026']
-    assert result['as_document'] == ['questionnaire'] and result['authors_to_split'] == ['Bingham_2025']
-    assert result['gitignore'] == ['!literature/bibliography.json']
-    assert not (lib / lit.LEGACY).exists()
-    assert (tmp_path / '.gitignore').read_text(encoding='utf-8') == '.env\nliterature/*\n!literature/bibliography.json\n'
-    by = {e['id']: e for e in lit.read_entries(str(lib / lit.RECORD))}
-    assert by['Gamma_2020'] == {
-        'id': 'Gamma_2020', 'type': 'article-journal', 'title': 'A trial of fictitious things',
-        'author': [{'family': 'Gamma', 'given': 'Giulia'}, {'family': 'Delta', 'given': 'Dario'}],
-        'issued': {'date-parts': [[2020]]}, 'container-title': 'Journal of Examples', 'volume': '3', 'issue': '1',
-        'page': '1-9', 'DOI': '10.5555/gamma.2020', 'PMID': '10000002', 'custom': {'cited_in': 'chapter 3'}}
-    assert by['Epsilon_2022']['author'] == [{'family': 'Epsilon', 'given': 'Elena'}, {'literal': 'Example Study Group'}]
-    assert by['Bingham_2025'] == {
-        'id': 'Bingham_2025', 'type': 'report', 'title': 'Principles for an example practice',
-        'author': [{'literal': 'Bingham C, Bond A, et al.'}], 'issued': {'date-parts': [[2025]]},
-        'publisher': 'Example Association', 'URL': 'https://example.org/principles.pdf',
-        'custom': {'cited_in': 'protocol 3.2', 'summary': 'A description written for the project.'}}
-    assert by['Survey_2026']['type'] == 'document' and 'issued' not in by['Survey_2026']
-    # the abstract moved into the Markdown that held the metadata only, with its origin and licence
-    eps = (lib / 'Epsilon_2022.md').read_text(encoding='utf-8')
-    assert lit.header_value(eps, 'text_source') == 'abstract only, from full text (JATS) (full text not retrieved)'
-    assert lit.header_value(eps, 'license') == 'CC BY-NC' and eps.endswith('## Abstract\n\nAn example programme improved example outcomes.\n')
-    # the full text already there is untouched, and the library is consistent
-    assert lit.header_value((lib / 'Gamma_2020.md').read_text(encoding='utf-8'), 'text_source') == 'full text, PDF (x)'
-    assert lit.check_problems(str(lib))[0] == []
-    assert lit.main(['--lib', str(lib), 'convert']) == 2             # once only
-
-
+# ---------------------------------------------------------------- .gitignore
 @pytest.mark.parametrize('nl', ['\n', '\r\n'])
 def test_the_gitignore_keeps_its_line_ends(tmp_path, nl):
     (tmp_path / '.git').mkdir()
     (tmp_path / 'literature').mkdir()
-    (tmp_path / '.gitignore').write_bytes(nl.join(['.env', 'literature/*', '!literature/bibliography.csv', '']).encode())
-    assert lit.ensure_gitignore(str(tmp_path / 'literature')) == ['!literature/bibliography.json']
+    (tmp_path / '.gitignore').write_bytes(nl.join(['.env', '']).encode())
+    assert lit.ensure_gitignore(str(tmp_path / 'literature')) == ['literature/*', '!literature/bibliography.json']
     assert (tmp_path / '.gitignore').read_bytes() == nl.join(['.env', 'literature/*', '!literature/bibliography.json', '']).encode()
-
-
-def test_convert_leaves_a_markdown_of_unknown_origin_alone(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(lit, 'JSON', False)
-    lib = legacy_library(tmp_path)
-    (lib / 'Survey_2026.md').write_text('Notes written before the library had headers.\n', encoding='utf-8')
-    assert lit.main(['--json', '--lib', str(lib), 'convert']) == 0
-    assert json.loads(capsys.readouterr().out)['markdown_written'] == ['Bingham_2025']
-    assert (lib / 'Survey_2026.md').read_text(encoding='utf-8') == 'Notes written before the library had headers.\n'
-
-
-def test_a_library_with_only_the_csv_asks_for_convert(tmp_path):
-    lib = legacy_library(tmp_path)
-    assert lit.find_library(tmp_path) == str(lib)
-    with pytest.raises(lit.Refused, match='convert'):
-        lit.set_library(None, 'check', cwd=str(tmp_path))
-    with pytest.raises(lit.Refused, match='convert'):
-        lit.set_library(None, 'add', cwd=str(tmp_path))
 
 
 # ---------------------------------------------------------------- Surname_Year keys and the key form
@@ -716,7 +647,7 @@ def fake_network(monkeypatch, answers):
 
     monkeypatch.setattr(lit.requests, 'Session', Session)
     monkeypatch.setattr(lit.time, 'sleep', lambda seconds: None)
-    for cache in ('_CROSSREF', '_EPMC', '_DOIORG'):
+    for cache in ('_CROSSREF', '_EPMC'):
         monkeypatch.setattr(lit, cache, {})
     monkeypatch.setattr(lit, 'FAILED', set())
     monkeypatch.setattr(lit, 'OPENALEX_SPENT', False)
@@ -794,66 +725,28 @@ def test_openalex_429_is_reported_once_and_not_retried(monkeypatch, capsys):
     assert 'OPENALEX_API_KEY' in messages                           # without a key, the remedy is named
 
 
-# ---------------------------------------------------------------- doi.org: DOIs of other registration agencies
-def test_a_csl_record_from_doi_org_makes_the_entry_its_crossref_record_makes():
-    """The same work as in test_entry_from_crossref_record, as doi.org gives it in CSL JSON (strings where the
-    Crossref API has lists, plus fields an entry does not keep): the entry is the same."""
-    csl = {'type': 'article-journal', 'title': 'Uso dei social media', 'subtitle': ['uno studio di coorte'],
-           'language': 'it', 'author': [{'family': 'Rossi', 'given': 'Maria', 'sequence': 'first'}],
-           'issued': {'date-parts': [[2024, 5, 2]]}, 'container-title': 'Rivista di Esempio', 'publisher': 'Editore',
-           'volume': '3', 'page': '10-20', 'URL': 'https://doi.org/10.5555/rossi', 'abstract': 'Not kept.'}
-    e = lit.entry_from_meta('Rossi_2024', '10.5555/rossi', lit.meta_from_csl('10.5555/rossi', csl))
-    assert e == {'id': 'Rossi_2024', 'type': 'article-journal', 'title': 'Uso dei social media: uno studio di coorte',
-                 'language': 'it', 'author': [{'family': 'Rossi', 'given': 'Maria'}],
-                 'issued': {'date-parts': [[2024]]}, 'container-title': 'Rivista di Esempio', 'volume': '3',
-                 'page': '10-20', 'DOI': '10.5555/rossi'}
-
-
-# Crossref and Europe PMC know none of the DOIs below.
+# ---------------------------------------------------------------- a DOI that Crossref and Europe PMC do not know
 UNKNOWN_ELSEWHERE = [('api.crossref.org/works/', Answer(404, 'Resource not found.', 'text/plain')),
                      ('ebi.ac.uk/europepmc', Answer(body={'resultList': {'result': []}}))]
 
 
-def test_add_falls_back_to_doi_org_after_crossref_and_europe_pmc(tmp_path, monkeypatch):
-    """A DataCite DOI (a Zenodo record, in the fixture): Crossref and Europe PMC miss it, doi.org gives its CSL
-    record, and the entry keeps the CSL type, the names, the year and the publisher, and nothing else."""
+def test_add_refuses_a_doi_crossref_and_europe_pmc_do_not_know_without_calling_it_invented(tmp_path, monkeypatch, capsys):
+    """Both sources answer without a record: refused (exit code 2) with a message that names another registration
+    agency as the likely reason, never 'not a DOI', and the record is unchanged."""
     lib = library(tmp_path)
-    monkeypatch.setattr(lit, 'retrieve', fake_retrieve([], open_access=()))
-    with open(os.path.join(FIXTURES, 'doi_org_csl.json'), encoding='utf-8') as f:
-        record = json.load(f)
-    calls = fake_network(monkeypatch, [*UNKNOWN_ELSEWHERE, ('https://doi.org/', Answer(body=record, ctype=lit.CSL_JSON))])
-    assert lit.main(['--lib', str(lib), 'add', 'https://doi.org/10.5555/ZENODO.0001', '--cited-in', 'methods']) == 0
-    url, headers = calls[-1]
-    assert url == 'https://doi.org/10.5555/zenodo.0001' and headers['Accept'] == lit.CSL_JSON
-    added = by_id(lit.read_entries(str(lib / lit.RECORD)))['Kappa_2025']
-    assert added == {'id': 'Kappa_2025', 'type': 'software', 'title': 'Example toolkit for fictitious analyses',
-                     'author': [{'family': 'Kappa', 'given': 'Kira'}, {'literal': 'Example Software Collective'}],
-                     'issued': {'date-parts': [[2025]]}, 'publisher': 'Zenodo', 'DOI': '10.5555/zenodo.0001',
-                     'custom': {'cited_in': 'methods'}}
-
-
-@pytest.mark.parametrize('answer, says', [
-    (Answer(404, '<h1>DOI Not Found</h1>', 'text/html'), 'not a registered DOI (doi.org answers 404'),
-    (Answer(200, '<h1>A landing page</h1>', 'text/html'), 'no CSL record (HTTP 200, text/html)'),
-])
-def test_add_refuses_a_doi_that_doi_org_does_not_describe(tmp_path, monkeypatch, capsys, answer, says):
-    """Only a 404 from doi.org says that the DOI is not registered; a page instead of a CSL record is refused
-    too, with what doi.org gave, since no retry would change it."""
-    lib = library(tmp_path)
-    fake_network(monkeypatch, [*UNKNOWN_ELSEWHERE, ('https://doi.org/', answer)])
+    fake_network(monkeypatch, UNKNOWN_ELSEWHERE)
     assert lit.main(['--json', '--lib', str(lib), 'add', '10.5555/nowhere']) == 2
-    assert says in json.loads(capsys.readouterr().out)['error']
+    error = json.loads(capsys.readouterr().out)['error']
+    assert 'no record in Crossref or Europe PMC' in error and 'DataCite' in error
     assert lit.read_entries(str(lib / lit.RECORD)) == fixture_entries()
 
 
-@pytest.mark.parametrize('answer', [lit.requests.Timeout('read timed out'), Answer(429, 'Too Many Requests', 'text/plain'),
-                                    Answer(503, 'Service Unavailable', 'text/plain')],
-                         ids=['timeout', '429', '503'])
-def test_add_reports_doi_org_without_an_answer_as_inconclusive(tmp_path, monkeypatch, capsys, answer):
-    """A timeout, a 429 or a 5xx from doi.org, after the one retry, leaves the DOI's existence unknown: exit code
-    3, a source that could not be reached, with the message saying so."""
+def test_add_without_an_answer_from_either_source_is_unreachable(tmp_path, monkeypatch, capsys):
+    """Timeouts from Crossref and Europe PMC, after the one retry each, leave the DOI's existence unknown: exit
+    code 3."""
     lib = library(tmp_path)
-    calls = fake_network(monkeypatch, [*UNKNOWN_ELSEWHERE, ('https://doi.org/', answer)])
+    timeout = lit.requests.Timeout('read timed out')
+    calls = fake_network(monkeypatch, [('api.crossref.org/works/', timeout), ('ebi.ac.uk/europepmc', timeout)])
     assert lit.main(['--json', '--lib', str(lib), 'add', '10.5555/somewhere']) == 3
-    assert 'inconclusive' in json.loads(capsys.readouterr().out)['error']
-    assert sum('https://doi.org/' in u for u, _ in calls) == 2      # the request and its one retry
+    assert 'neither Crossref nor Europe PMC answered' in json.loads(capsys.readouterr().out)['error']
+    assert len(calls) == 4                                          # each request and its one retry

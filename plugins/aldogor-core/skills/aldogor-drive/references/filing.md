@@ -14,18 +14,18 @@ This method is for folders of finished papers: documents that someone issues, ci
 
 ## The order of work
 
-When a whole Drive is to be reordered, the work starts from an inventory of the root, and each root folder gets one of four fates, which the user decides: reordered by this method (papers someone cites or asks for), settled as a block (one name and one place for the whole folder), handed to the project that owns it, or left as it is. A campaign of several sessions keeps its rules, the table of root folders and its journal in a repository of its own, which never holds the documents. When the campaign ends, the table and the rules move into a document named README at the root of the Drive, where the next reordering finds them.
+When a whole Drive is to be reordered, the work starts from an inventory of the root, and each root folder gets one of four fates, which the user decides: reordered by this method (papers someone cites or asks for), settled as a block (one name and one place for the whole folder), handed to the project that owns it, or left as it is. A campaign of several sessions keeps its rules, the table of root folders and its open list in a repository of its own, which never holds the documents. When the campaign ends, the table and the rules move into a document named README at the root of the Drive, where the next reordering finds them.
 
 A folder of papers is reordered in these steps.
 
 1. Read-only inventory: name, type, size, date, owner and sharing of each file. With the Drive connector, a listing ordered by `modifiedTime desc` with `pageSize: 100` returns the whole folder; smaller pages repeat items.
 2. First questions to the user, on the sections; the names are enough to decide them.
 3. The user downloads the files to be read (the connector's download may be switched off). Files that are only moved, or renamed with a name already certain, stay in Drive.
-4. Reading, page by page, from the text layer or OCR. Personal data (tax codes, bank details, document numbers, amounts, health data) is not copied into the chat, the journal or the table; a document is described by its kind, issuer and date. A page that appears to carry a password or PIN is not transcribed. It is extracted into a file of its own for the user to look at, and named by file and page in the list of what is left to the user.
+4. Reading, page by page, from the text layer or OCR. Personal data (tax codes, bank details, document numbers, amounts, health data) is not copied into the chat, the repository or the table; a document is described by its kind, issuer and date. A page that appears to carry a password or PIN is not transcribed. It is extracted into a file of its own for the user to look at, and named by file and page in the list of what is left to the user.
 5. Second questions: what to split, which copy of a pair to keep, which date names an identity document (issue or expiry), what is not worth keeping.
 6. One table of renames, moves, splits and removals, each with its action, destination and reason in one line, which the user approves.
 7. Application, one block at a time, each with the user's go-ahead in words: folders, then renames and moves of whole files, then uploads, then shared folders, then removals. Before each block the folder is listed again, so that ids come from Drive and not from the inventory.
-8. The project's journal and table, and a step-by-step list of what is left to the user (files above the connector's upload limit to drag by hand, the removal folder to empty).
+8. The project's CLAUDE.md and table, and a step-by-step list of what is left to the user (files above the connector's upload limit to drag by hand, the removal folder to empty).
 
 ## Cautions
 
@@ -35,7 +35,6 @@ A folder of papers is reordered in these steps.
 - Removal goes through a folder named for deletion, which the user empties; never the bin.
 - Medical image sets (DICOM) and their archives stay as received, one unit per examination: not opened, converted or recompressed. Of a spreadsheet, the sheet names and headers are read.
 - A shared file or folder is reported before any proposal touches it: a move changes the access a file inherits from its folder, and for a folder others write in, each proposal says what changes for them. Colleagues' files follow the rule on renames in the skill.
-- When two readings of a request lead to different work, ask.
 - A boundary between two documents inside one scan is set only after reading the page before it and the page after it.
 - A cut page is compared with its source by image: a text comparison does not see a signature or a stamp.
 - A difference between a cut and its source is looked at with the before and after side by side before it is called harmless.
@@ -43,10 +42,9 @@ A folder of papers is reordered in these steps.
 
 ## Tool limits
 
-These come from practice and change with the tools; the maintenance of the setup rechecks them.
+These come from practice and change with the tools.
 
 - Splitting a PDF turns its form fields (electronic signatures, dates, buttons) into drawing: the new file shows them but no longer holds them as fields.
 - The Drive connector uploads only files inside the session's working folder, by reference, up to about 7 MB; larger files are dragged by hand, and a PDF stays a PDF only with the option that disables conversion.
 - Permissions read through the connector do not tell access given directly from access inherited from a folder.
 - Reading a file's text through the Drive connector returns only the pages that have a text layer.
-- The Drive connector also moves and renames files and folders that other people own, inside the folders where the user can edit, so nothing on the connector's side stops a change to a colleague's file.
