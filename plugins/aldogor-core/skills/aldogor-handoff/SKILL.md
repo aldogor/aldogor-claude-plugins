@@ -23,8 +23,6 @@ In a repository, the project's CLAUDE.md is its state. Bring it current in final
 
 The evidence a report will need (counts, yields, search results, sources, options rejected after a check) goes in the project's own document that the report draws on: the protocol, the methods notes, the search log. The history and its reasons go in the commit messages of step 5.
 
-A project that still keeps `JOURNAL.md` gets one proposal before anything else, in step 3's list: retire it, carrying its open list and the decisions a session needs into CLAUDE.md and its evidence into the project's documents, then deleting it or freezing it in `archive/`.
-
 In a claude.ai chat project, update, or produce for re-upload, the context file the project already uses, with the reasons behind its decisions, since there is no git. Where no state document exists yet, create the smallest one that fits the project's conventions and say where it now lives.
 
 What stays out: the conversation's history, preferences and standing rules, anything the documents already say, lists of files touched.
@@ -36,7 +34,7 @@ The next session reads a few documents first and trusts them, so they have to de
 The project also has to follow the conventions of the setup, which change over time. In Claude Code, `python <this skill's folder>/scripts/check_project.py`, run in the project, lists what the project breaks among them; the git state it reports is settled in step 4. It changes nothing; its other findings join the ones below.
 
 - Safe fixes are applied directly: dead references, stale lines, contradictions where the session makes the current state clear, and small convention fixes (a `.gitignore` line, the practice line in CLAUDE.md).
-- Renames, moves, merges, deletions, contradictions where it is unclear which side is current, and conversions that reshape the project (a literature folder to convert, a journal to retire) go to the user as a short list, one line each with the reason, and wait for approval; what the user defers becomes an item of the open list.
+- Renames, moves, merges, deletions, contradictions where it is unclear which side is current, and conversions that reshape the project (a literature folder to convert) go to the user as a short list, one line each with the reason, and wait for approval; what the user defers becomes an item of the open list.
 
 **What the session added.** Files are born inside sessions, so the close reviews them: list the files new since the session began (committed during it or untracked), each with its proposed fate. The default is that its content joins the document that already owns it and the file is deleted; a file stays where no document owns its content and its folder is described in CLAUDE.md. The list joins the proposals above and waits for the same approval.
 

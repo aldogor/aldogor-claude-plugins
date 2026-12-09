@@ -8,8 +8,6 @@ this script changes with them, in the same commit. It reads the repository and c
   - the main branch is named main;
   - git: commits ahead of or behind the upstream (after `git fetch` with --fetch), uncommitted changes,
     stashes, and local branches already merged into the main branch;
-  - no JOURNAL.md: CLAUDE.md holds the project's state and its open list (`## Open`), the commit messages its
-    history, and a journal left from the older convention is reported as one to retire;
   - no TODO.md and no CHANGELOG.md: the open list is CLAUDE.md's, and git is the changelog;
   - `.env` is not tracked and is ignored;
   - the literature folder (literature/ or docs/literature/), when present, holds bibliography.json, git tracks
@@ -328,8 +326,6 @@ def check(repo: pathlib.Path, visibility: str | None = None, fetch: bool = False
         f.append(plural(stashes, "stash"))
     if merged:
         f.append("merged branches not deleted: " + ", ".join(merged))
-    if (repo / "JOURNAL.md").is_file() and not foreign:
-        f.append("journal to retire: move its open list and the decisions a session needs into CLAUDE.md, the evidence a report will need into the project's documents, then delete it or keep it frozen in archive/")
     for name in ("TODO.md", "CHANGELOG.md"):
         if (repo / name).is_file() and not foreign:
             f.append(f"{name} present: fold it into the open list at the end of CLAUDE.md, or leave the changes to git")
