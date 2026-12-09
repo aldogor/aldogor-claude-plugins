@@ -89,6 +89,12 @@ class PublishTest(unittest.TestCase):
         commit, _ = self.run_publish(message="tool 0.25.0: a faded decade of accepted changes")
         self.assertIn("tool 0.25.0", commit)
 
+    def test_two_message_options_make_subject_and_body_as_in_git(self):
+        self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
+        with mock.patch.object(pub, "publish", return_value=(None, self.target)) as called:
+            pub.main(["--repo", str(self.private), "-m", "tool 1.1.0: a clearer page", "-m", "The page says what changed."])
+        self.assertEqual(called.call_args.args[2], "tool 1.1.0: a clearer page\n\nThe page says what changed.")
+
     def test_check_alone_needs_no_message(self):
         self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
         self.assertEqual(pub.publish(self.private, check_only=True, log=lambda *_: None)[0], None)

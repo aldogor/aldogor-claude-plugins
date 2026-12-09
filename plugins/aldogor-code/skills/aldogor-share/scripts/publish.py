@@ -384,12 +384,15 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=".", help="a folder inside the private repository (default: the working directory)")
     ap.add_argument("--check", action="store_true", help="run the checks and list what would be published; write nothing")
-    ap.add_argument("-m", "--message", help="the public commit's message, written for the public repository's readers (required to publish)")
+    ap.add_argument("-m", "--message", action="append",
+                    help="the public commit's message, written for the public repository's readers (required to publish); "
+                         "as in git, a second -m is a paragraph of the body")
     args = ap.parse_args(argv)
+    message = "\n\n".join(args.message) if args.message else None
     # A Windows console on cp1252 cannot print every character: replace what it lacks, never crash.
     sys.stdout.reconfigure(errors="replace")
     try:
-        commit, target = publish(pathlib.Path(args.repo), args.check, args.message)
+        commit, target = publish(pathlib.Path(args.repo), args.check, message)
     except PublishError as e:
         print("Not published:\n" + str(e))
         return 1
