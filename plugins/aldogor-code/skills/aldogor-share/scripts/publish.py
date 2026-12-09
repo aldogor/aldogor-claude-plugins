@@ -40,7 +40,11 @@ Before anything is written, the publication stops on any of these findings:
     to issues and says that the repository takes no pull requests (aldogor-share, section 4);
   - pull requests open on the public repository, asked of GitHub through the gh CLI when the public clone has a
     GitHub origin: a pull request merged there would be undone by the next publication. Without gh, a network
-    or a GitHub origin the setting is reported as not checked.
+    or a GitHub origin the setting is reported as not checked;
+  - a commit message that is missing or written for the private side: one that cites a commit hash (it names the
+    private history, which public readers cannot open), repeats a merge line ("Merge pull request #12 from
+    owner/branch", "Merge branch ..."), or whose subject is only names and versions ("tool 1.2.0"), saying
+    nothing of what changed.
 Files over 10 MB are reported. The public clone then becomes exactly the published tree: files the list no
 longer names are removed from it. The push stays the user's step.
 
@@ -48,8 +52,10 @@ Usage:
   python publish.py [--repo DIR] [--check] [-m MESSAGE]
 
 --repo defaults to the working directory (any folder inside the private repository). --check runs the checks
-and lists what would be published, writing nothing. The default commit message is "Publish <short sha>: <the
-last commit's subject>". Runs with Python 3.10 or later on Windows, macOS and Linux, with git on the PATH.
+and lists what would be published, writing nothing; it checks the message only when one is given. A publication
+needs -m: the public commit's message, written for the public repository's readers, says what changed for them
+(a subject, then a body if the subject is not enough). Runs with Python 3.10 or later on Windows, macOS and
+Linux, with git on the PATH.
 """
 
 import argparse
@@ -90,6 +96,12 @@ TOKEN = re.compile(r"[A-Za-z0-9_-]{16,}")
 OPEN_LIST = re.compile(r"^## (Open|Aperto)\s*$", re.M)
 CONTRIBUTIONS_ROW = re.compile(r"^\|\s*Contributions\s*\|.*\bIssues\b.*\bpull requests\b.*\|\s*$", re.M)
 GITHUB_ORIGIN = re.compile(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+# What a public commit message must not carry. A commit hash is a word of 7 to 40 hex characters with at least
+# one digit (so an ordinary word made of the letters a to f does not count); a merge line names a private branch;
+# a subject made only of names and versions ("tool 1.2.0, other 0.3") says nothing of what changed.
+COMMIT_HASH = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
+MERGE_LINE = re.compile(r"^Merge (pull request #\d+|branch|remote-tracking branch)\b", re.M)
+VERSIONS_ONLY = re.compile(r"^\s*[\w.-]+ v?\d+(\.\d+)+(\s*(,|and)\s*[\w.-]+ v?\d+(\.\d+)+)*\s*$")
 
 
 class PublishError(Exception):
@@ -284,6 +296,21 @@ def open_list_findings(blobs: dict[str, bytes]) -> list[str]:
     ]
 
 
+def message_findings(message: str | None, required: bool) -> list[str]:
+    """The public commit message against what its readers need: present, and free of the private side."""
+    if not message or not message.strip():
+        return ["no commit message: pass -m with a message for the public repository's readers, saying what changed for them"] if required else []
+    found = []
+    hashes = sorted(set(COMMIT_HASH.findall(message)))
+    if hashes:
+        found.append(f"the message cites commit hash(es) {', '.join(hashes)}: they name the private history; say what changed instead")
+    if MERGE_LINE.search(message):
+        found.append("the message repeats a merge line, which names a private branch: say what the merged work changed")
+    if VERSIONS_ONLY.match(message.strip().splitlines()[0]):
+        found.append("the subject gives only names and versions: add what changed (\"tool 1.2.0: <what changed>\")")
+    return found
+
+
 def public_repository(target: pathlib.Path) -> str | None:
     """owner/name of the public clone's origin on GitHub, or None when the clone or a GitHub origin is missing."""
     if not (target / ".git").exists():
@@ -316,7 +343,8 @@ def publish(repo: pathlib.Path, check_only: bool = False, message: str | None = 
     if held:
         log("held back, never public: " + ", ".join(held))
     blobs = {d: git(root, "show", f"HEAD:{s}", text=False).stdout for d, s in selected.items()}
-    findings = scan(blobs) + local_value_findings(root, blobs, manifest["public-value"]) + readme_findings(blobs) + open_list_findings(blobs)
+    findings = (scan(blobs) + local_value_findings(root, blobs, manifest["public-value"]) + readme_findings(blobs)
+                + open_list_findings(blobs) + message_findings(message, required=not check_only))
     # The public copy takes no pull requests. GitHub is asked only when the clone names a GitHub repository.
     slug = public_repository(target)
     state = pull_requests_open(slug) if slug else None
@@ -348,8 +376,7 @@ def publish(repo: pathlib.Path, check_only: bool = False, message: str | None = 
     if not git(target, "status", "--porcelain").stdout.strip():
         log("Nothing changed in the public repository.")
         return None, target
-    head = git(root, "log", "-1", "--format=%h %s").stdout.strip().split(" ", 1)
-    git(target, "commit", "-q", "-m", message or f"Publish {head[0]}: {head[1] if len(head) > 1 else ''}".strip())
+    git(target, "commit", "-q", "-m", message)
     return git(target, "log", "--oneline", "-1").stdout.strip(), target
 
 
@@ -357,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--repo", default=".", help="a folder inside the private repository (default: the working directory)")
     ap.add_argument("--check", action="store_true", help="run the checks and list what would be published; write nothing")
-    ap.add_argument("-m", "--message", help="commit message in the public repository (default: Publish <sha>: <subject>)")
+    ap.add_argument("-m", "--message", help="the public commit's message, written for the public repository's readers (required to publish)")
     args = ap.parse_args(argv)
     # A Windows console on cp1252 cannot print every character: replace what it lacks, never crash.
     sys.stdout.reconfigure(errors="replace")

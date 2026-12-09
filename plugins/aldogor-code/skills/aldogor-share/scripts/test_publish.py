@@ -56,6 +56,7 @@ class PublishTest(unittest.TestCase):
         return sorted(git(self.target, "ls-files").split())
 
     def run_publish(self, **kw):
+        kw.setdefault("message", "Add the first files")
         return pub.publish(self.private, log=lambda *_: None, **kw)
 
     def test_publishes_the_listed_files_with_renames_and_nothing_else(self):
@@ -65,11 +66,32 @@ class PublishTest(unittest.TestCase):
         )
         commit, target = self.run_publish()
         self.assertEqual(target, self.target.resolve())
-        self.assertIn("Publish", commit)
-        self.assertIn("first", commit)
+        self.assertIn("Add the first files", commit)
         self.assertEqual(self.published(), [".meta/m.json", "CLAUDE.md", "README.md", "app/main.py"])
         # the same state publishes nothing new
         self.assertEqual(self.run_publish()[0], None)
+
+    def test_a_publication_needs_a_message_written_for_the_public(self):
+        self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
+        refused = {
+            "": "no commit message",
+            "Publish 59f9eab: the README": "commit hash",
+            "Merge pull request #18 from owner/review-2026-11-22": "merge line",
+            "tool 0.23.0": "only names and versions",
+            "tool 0.25.0, other 0.13.0": "only names and versions",
+        }
+        for message, reason in refused.items():
+            with self.subTest(message=message), self.assertRaises(pub.PublishError) as e:
+                self.run_publish(message=message)
+            self.assertIn(reason, str(e.exception))
+        self.assertFalse(self.target.exists())  # nothing was written before the refusals
+        # a version with what changed, and ordinary words made of the letters a to f, publish
+        commit, _ = self.run_publish(message="tool 0.25.0: a faded decade of accepted changes")
+        self.assertIn("tool 0.25.0", commit)
+
+    def test_check_alone_needs_no_message(self):
+        self.repo({"a.md": "a"}, "target: ../proj\na.md\n")
+        self.assertEqual(pub.publish(self.private, check_only=True, log=lambda *_: None)[0], None)
 
     def test_a_file_dropped_from_the_list_leaves_the_public_tree(self):
         self.repo({"a.md": "a", "b.md": "b"}, "target: ../proj\na.md\nb.md\n")
@@ -82,7 +104,7 @@ class PublishTest(unittest.TestCase):
     def test_globs_hold_back_never_public_files(self):
         self.repo({"README.md": "r\n" + ROW, "JOURNAL.md": "j", "CLAUDE.local.md": "l", "literature/bibliography.json": "[]", "literature/Smith_2020.md": "text"}, "target: ../proj\n*.md\nliterature/**\n")
         logs = []
-        pub.publish(self.private, log=logs.append)
+        pub.publish(self.private, message="Add the readme and the bibliography", log=logs.append)
         self.assertEqual(self.published(), ["README.md", "literature/bibliography.json"])
         self.assertTrue(any("held back" in l and "JOURNAL.md" in l and "publish.txt" not in l for l in logs))
 
