@@ -17,7 +17,7 @@ this script changes with them, in the same commit. It reads the repository and c
     (aldogor-claude-setup keeps its own archive);
   - a public repository tracks no CLAUDE.md holding the open list, and JOURNAL.md or TODO.md only when they are
     written for the public;
-  - publication: a public version is published from an include-list (publish.txt) into a sibling clone with
+  - publication: a public version is published from an include-list (`.publishlist`) into a sibling clone with
     aldogor-share's publish script, so an exclude-list (public_exclude.txt) or a remote named public in the
     working clone is the older model;
   - the repository's folder carries its GitHub repository's name: a project with two sides keeps its private
@@ -165,11 +165,11 @@ def literature_findings(repo: pathlib.Path) -> list[str]:
 
 
 def publication_findings(repo: pathlib.Path) -> list[str]:
-    """The public version against the publication model: an include-list (publish.txt) and a sibling clone."""
+    """The public version against the publication model: an include-list (`.publishlist`) and a sibling clone."""
     out = []
     for rel in ("public_exclude.txt", "config/public_exclude.txt"):
         if (repo / rel).is_file():
-            out.append(f"{rel} is an exclude-list: publish with an include-list (publish.txt) through aldogor-share's publish script")
+            out.append(f"{rel} is an exclude-list: publish with an include-list (`.publishlist`) through aldogor-share's publish script")
     if "public" in git(repo, "remote").stdout.split():
         out.append("the public repository is a remote of this clone: publish into a sibling clone with aldogor-share's publish script")
     # Every clone's folder carries its GitHub repository's name, the lab of a project with a public side

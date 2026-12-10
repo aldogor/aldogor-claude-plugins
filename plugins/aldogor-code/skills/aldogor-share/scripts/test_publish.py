@@ -43,10 +43,10 @@ class PublishTest(unittest.TestCase):
         self.target = self.tmp / "proj"
 
     def repo(self, files: dict[str, str], manifest: str) -> pathlib.Path:
-        """A private repository with the files and publish.txt committed."""
+        """A private repository with the files and .publishlist committed."""
         self.private.mkdir()
         git(self.private, "init", "-q", "-b", "main")
-        for rel, text in {**files, "publish.txt": manifest}.items():
+        for rel, text in {**files, ".publishlist": manifest}.items():
             write(self.private / rel, text)
         git(self.private, "add", "-A")
         git(self.private, "commit", "-q", "-m", "first")
@@ -102,7 +102,7 @@ class PublishTest(unittest.TestCase):
     def test_a_file_dropped_from_the_list_leaves_the_public_tree(self):
         self.repo({"a.md": "a", "b.md": "b"}, "target: ../proj\na.md\nb.md\n")
         self.run_publish()
-        write(self.private / "publish.txt", "target: ../proj\na.md\n")
+        write(self.private / ".publishlist", "target: ../proj\na.md\n")
         git(self.private, "commit", "-qam", "drop b")
         self.run_publish()
         self.assertEqual(self.published(), ["a.md"])
@@ -112,7 +112,7 @@ class PublishTest(unittest.TestCase):
         logs = []
         pub.publish(self.private, message="Add the readme and the bibliography", log=logs.append)
         self.assertEqual(self.published(), ["README.md", "literature/bibliography.json"])
-        self.assertTrue(any("held back" in l and "JOURNAL.md" in l and "publish.txt" not in l for l in logs))
+        self.assertTrue(any("held back" in l and "JOURNAL.md" in l and ".publishlist" not in l for l in logs))
 
     def test_an_explicit_never_public_file_stops_the_publication(self):
         self.repo({"JOURNAL.md": "j"}, "target: ../proj\nJOURNAL.md\n")
@@ -126,7 +126,7 @@ class PublishTest(unittest.TestCase):
         with self.assertRaises(pub.PublishError) as ctx:
             self.run_publish()
         self.assertIn("rule matches no committed file: gone/**", str(ctx.exception))
-        write(self.private / "publish.txt", "target: ../proj\na.md\ncfg.py\n")
+        write(self.private / ".publishlist", "target: ../proj\na.md\ncfg.py\n")
         git(self.private, "commit", "-qam", "fix")
         with self.assertRaises(pub.PublishError) as ctx:
             self.run_publish()
@@ -177,7 +177,7 @@ class PublishTest(unittest.TestCase):
         self.repo({"a.md": "a"}, f"target: ../proj\ncheck: {{python}} -c \"import sys; sys.exit(0)\"\na.md\n")
         self.assertEqual(self.run_publish(check_only=True)[0], None)
         self.assertFalse(self.target.exists())
-        write(self.private / "publish.txt", "target: ../proj\ncheck: {python} -c \"import sys; sys.exit(3)\"\na.md\n")
+        write(self.private / ".publishlist", "target: ../proj\ncheck: {python} -c \"import sys; sys.exit(3)\"\na.md\n")
         git(self.private, "commit", "-qam", "failing check")
         with self.assertRaises(pub.PublishError):
             self.run_publish()

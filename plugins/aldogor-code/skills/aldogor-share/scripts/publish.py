@@ -3,11 +3,11 @@
 
 Two repositories, one direction: the private repository (conventionally `<project>-lab` on GitHub, cloned in
 the folder of the same name) is where all the work happens; the public repository only receives what the private
-one lists in `publish.txt`, one commit per publication, and never its history. The public repository sits in a
+one lists in `.publishlist`, one commit per publication, and never its history. The public repository sits in a
 sibling clone that nobody works in (conventionally the folder `<project>-<kind>`), so the private history can never be
 pushed to the public remote by mistake.
 
-publish.txt, at the private repository's root, is an include-list: a file the list does not name stays private,
+`.publishlist`, at the private repository's root, is an include-list: a file the list does not name stays private,
 so a new file is never published by accident, and the list itself is never published. One entry per line, `#`
 comments and blank lines ignored:
     target: ../<public clone>          the folder of the public repository's clone (required, once)
@@ -23,7 +23,7 @@ comments and blank lines ignored:
 Only committed content is published (HEAD); uncommitted changes are reported and left out. Python caches are
 never published.
 
-Some files never go public, whatever the list says: publish.txt, JOURNAL.md, CLAUDE.local.md, .env files
+Some files never go public, whatever the list says: `.publishlist`, JOURNAL.md, CLAUDE.local.md, .env files
 (.env.example and its kin excepted), .claude/settings.local.json, claude.ai chat exports, data/raw/, and the texts
 of a literature folder (its record, bibliography.json, may go). A glob or folder rule holds them back and reports them.
 Before anything is written, the publication stops on any of these findings:
@@ -67,7 +67,7 @@ import shutil
 import subprocess
 import sys
 
-MANIFEST = "publish.txt"
+MANIFEST = ".publishlist"
 BIG = 10 * 1024 * 1024
 # Known credential formats; the same list as the user-level secrets hook (home/hooks/check_commit_secrets.py),
 # which a test keeps in step.
