@@ -1,7 +1,7 @@
 ---
 name: aldogor-second-opinion
 description: >-
-  Gets a second opinion from another model on a text, a design, a method, code or a deck, and sets it next to Claude's own view: Fable through the aldogor-second-opinion-fable agent by default, and Gemini through the Antigravity CLI, signed in with the user's own Google AI plan, when the user names it. Each reviewer returns a review or, for signed prose, an alternative draft in the text's register; Claude gives its own view before reading theirs and applies nothing until the user chooses. For Gemini it replaces the manual loop of a context file and a prompt pasted into another chat. Use when the user asks for a second opinion, another model's view or draft, or an external review ("aldogor-second-opinion", "secondo parere", "second opinion", "chiedi a Fable", "what would Fable say", "senti Gemini", "consiglio esterno", "external review", "ask Gemini", "counsel"), or when Claude would otherwise prepare files and a prompt for the user to paste into another chat. Gemini receives copies of the files on Google's servers, so it runs only when the user names it, after the user approves the list of files.
+  Gets a second opinion from another model on a text, a design, a method, code or a deck, and sets it next to Claude's own view: Fable through the aldogor-second-opinion-fable agent by default, and Gemini through the Antigravity CLI, signed in with the user's own Google AI plan, when the user names it. Each reviewer returns a review, an alternative draft of signed prose in the text's register, or a language pass that rewrites only the wording of an agreed text; Claude gives its own view before reading theirs and applies nothing until the user chooses. For Gemini it replaces the manual loop of a context file and a prompt pasted into another chat. Use when the user asks for a second opinion, another model's view or draft, or an external review ("aldogor-second-opinion", "secondo parere", "second opinion", "chiedi a Fable", "what would Fable say", "senti Gemini", "consiglio esterno", "external review", "ask Gemini", "counsel"), or when Claude would otherwise prepare files and a prompt for the user to paste into another chat. Gemini receives copies of the files on Google's servers, so it runs only when the user names it, after the user approves the list of files.
 argument-hint: "[gemini] [all] [what to look at]"
 ---
 
@@ -20,10 +20,12 @@ A request that names no model goes to Fable by the quick path. A request that na
 
 **Alternative draft** for signed prose longer than a paragraph (a letter, an email, an abstract, a post, a note), in Italian or English, unless the user asks for a review. Each reviewer writes its own version from the idea the reader must take away, in the register of the genre, and states that idea in one line. A draft gives the user something to choose, which a list of corrections to Claude's text does not.
 
+**Language pass** for an agreed text whose wording the user wants another model to write, when the user asks for it ("fallo rivedere a Gemini per la lingua"). The reviewer rewrites the wording only, in the register of the genre, and keeps every fact, request and commitment, the order of the points and the length; it adds nothing. The user gets one text, not a set to choose from.
+
 ## Fable: the quick path
 
-1. Claude's own view comes first, in the chat, in the shape of the mode: findings ranked by consequence, or Claude's own draft with its idea in one line. The user has it at once, and it cannot borrow from Fable's.
-2. Launch the aldogor-second-opinion-fable agent with a brief that stands alone, since the agent sees none of the conversation: the question and the mode; the files that matter, by absolute path (the agent reads them itself and edits nothing, so no copies are needed); the options already weighed; the constraints and the user's stated preferences; for prose, the reader and the genre. Claude's own view stays out of the brief.
+1. Claude's own view comes first, in the chat, in the shape of the mode: findings ranked by consequence, or Claude's own draft with its idea in one line; a language pass has none, since the agreed text is already Claude's or the user's. The user has it at once, and it cannot borrow from Fable's.
+2. Launch the aldogor-second-opinion-fable agent with a brief that stands alone, since the agent sees none of the conversation: the question and the mode; the files that matter, by absolute path (the agent reads them itself and edits nothing, so no copies are needed); the options already weighed; the constraints and the user's stated preferences; for prose, the reader and the genre, and that a draft or a language pass carries only the facts, requests and commitments of the source. Claude's own view stays out of the brief.
 3. When the answer arrives, set it next to Claude's view as described under "What the user sees", and wait for the user's choice.
 
 ## Gemini: the packet path
@@ -49,7 +51,7 @@ Before anything runs, show the user the reviewers, the mode and every file in `p
 
 ### 4. Claude's own view
 
-Before any reviewer runs, write `out/own-view.md`: in review mode, Claude's findings in the shape the prompt asks of the reviewers; in draft mode, Claude's own draft with its idea in one line. Written now, it cannot borrow from the others, and `out/` sits outside the packet, so no reviewer sees it.
+Before any reviewer runs, write `out/own-view.md`: in review mode, Claude's findings in the shape the prompt asks of the reviewers; in draft mode, Claude's own draft with its idea in one line; a language pass needs none. Written now, it cannot borrow from the others, and `out/` sits outside the packet, so no reviewer sees it.
 
 ### 5. The run
 
@@ -65,7 +67,9 @@ A reviewer that fails or times out is reported with its log, and the others go a
 
 **Review.** One table of the points raised: the point, where in the material, who raised it (Claude, Gemini, Fable), and Claude's assessment of it (agree, or disagree with the reason). Points on which the reviewers contradict each other or Claude come first. A reviewer's claim of fact (a citation, a figure, a regulation) that the material does not confirm is marked as a fact to check. A packet file changed during the run is reported here.
 
-**Alternative draft.** The drafts one after another, Claude's included, each headed by its reviewer and its idea in one line, then one line on what sets each apart, and the sentences of each draft that read worse inside their paragraph than in the source.
+**Alternative draft.** The drafts one after another, Claude's included, each headed by its reviewer and its idea in one line, then one line on what sets each apart, the sentences of each draft that read worse inside their paragraph than in the source, and what each draft adds that the source lacks (a fact, a request, a commitment), listed for the user to approve or strike.
+
+**Language pass.** The reviewer's text, then each place where its wording changes what the source says, against the source, for the user to keep or revert.
 
 On the packet path the answers stay in `out/` for the user to open. The user then chooses: which points to take, which draft, or a combination they describe. When the user asks for one merged version, Claude writes it and lists what it took from each reviewer and what it left out. Only then does Claude change the project's files. When the user remarks on a passage of a version taken as it is, Claude gives its reading and asks whether to rewrite the passage or send it back to the same reviewer, in the same chat of its web app or as a new run the user chooses.
 

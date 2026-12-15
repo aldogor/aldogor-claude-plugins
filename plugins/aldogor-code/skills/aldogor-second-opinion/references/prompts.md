@@ -37,3 +37,18 @@ Write your own version of [what: the letter to the scientific societies, the abs
 
 Reply with three parts: one line stating the idea your draft is built on; the draft; a short note on how it differs from the source. Give everything as your reply; do not create or edit any file.
 ```
+
+## Language pass
+
+```
+# Language pass
+
+Read context.md first: it says who the reader is, the register, and the writing rules to follow. The agreed text is in the files folder.
+
+Rewrite the wording of [what: the email to the hospital director, the poster's captions] in [language], as a native writer of this genre would write it.
+
+- Change words, syntax and rhythm only. Keep every fact, figure, name, date, request and commitment, the order of the points and about the same length, and add nothing.
+- Where the source is ambiguous, keep its meaning and mark the passage instead of choosing a reading.
+
+Reply with two parts: the rewritten text; then the places where a change of wording may have changed the meaning. Give everything as your reply; do not create or edit any file.
+```
