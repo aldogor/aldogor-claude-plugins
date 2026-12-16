@@ -53,6 +53,9 @@ class SecondOpinionTest(unittest.TestCase):
     def test_agy_reads_one_json_event_on_stdin_and_answers_in_the_result_event(self):
         argv = so.agy_command("agy", pathlib.Path("p"), pathlib.Path("o"), "gemini-4-neon-high")
         self.assertEqual(argv[:5], ["agy", "--input-format", "stream-json", "--output-format", "stream-json"])
+        # web search is allowed for the session, and nothing else
+        i = argv.index("--settings")
+        self.assertEqual(json.loads(argv[i + 1]), {"permissions": {"allow": ["search_web"]}})
         self.assertNotIn("-p", argv)
         self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-neon-high")
         self.assertNotIn("--effort", argv)

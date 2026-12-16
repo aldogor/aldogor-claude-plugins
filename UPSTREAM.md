@@ -15,11 +15,6 @@ The external sources that the skills of these plugins were distilled or adapted 
 - What was dropped: multi-agent pipelines and reviewer panels, self-preflight loops, vendor wrappers and upsell footers, web-search deep-research families, the source vault and crawling tools.
 - License: academic-research-skills (Imbad0202) is CC BY-NC 4.0, used for workflow shapes only with no text taken; scientific-agent-skills, research-superpower and hyperresearch are MIT; franklee16's repository has no licence, and only its MIT-marked skills were read, for ideas.
 
-## aldogor-legislation
-- Adapted from: Honeyfield-Org/eurlex-mcp-server @ 78e0dbde6fa11fa4b88b7ebac6bee52bbb5ba9a9; adellorto/normattiva-mcp @ abfee4d7e10647096156caf60ba2eea5aa85eb75 (v0.1.4) and @ 81e447ff426d2c174d00056eec8225004a501803.
-- What was taken, rewritten in Python with the standard library: the SPARQL patterns for an EU act's metadata, consolidated versions and national transposition measures, and the Cellar content request; Normattiva's OpenData endpoints and headers, the article suffix index, and the detail field that selects an article's version by date. No code was copied.
-- License: both MIT, attribution kept here and in the script's docstring.
-
 ## aldogor-style
 - Distilled from: cursor/plugins @ ccb5507cec1546dc88135c1139c811e6c59115ba (pstack/skills/unslop); cathrynlavery/diagram-design @ f4547ee95f88e5b28a52517feff6b6c11cc657f9; K-Dense-AI/scientific-agent-skills @ 49c6e97775eaa18ba791bebe23162a70ae601c18 (scientific-writing, scientific-visualization).
 - What was taken, re-authored in Italian: the sentence that says the thing instead of how it sounds; the figure test (a figure earns its place where a table or a paragraph would not do) and the figure-integrity checks; the check of a paper or protocol against the reporting guideline of its design on EQUATOR, AI extensions included.

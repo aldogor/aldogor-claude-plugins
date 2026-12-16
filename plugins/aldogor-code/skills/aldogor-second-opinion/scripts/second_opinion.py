@@ -113,14 +113,21 @@ def find_executable(rev: Reviewer) -> str | None:
     return shutil.which(rev.executable)
 
 
+# Session-only permission rules for Antigravity: web search is the one tool a reviewer may use without an approval.
+AGY_SEARCH_ONLY = json.dumps({"permissions": {"allow": ["search_web"]}})
+
+
 def agy_command(exe: str, packet: pathlib.Path, answer: pathlib.Path, model: str | None) -> list[str]:
     """`agy` in stream-json mode, the only headless mode that reads the prompt from stdin (`-p` puts it on the
     command line, and plain text on stdin is ignored). Stdin carries a message of any length, but Antigravity
     passes only its first AGY_MAX_MESSAGE_BYTES to the model, so run_all refuses a longer one. Stream-json input
     requires stream-json output and refuses `-p`. Antigravity takes its working folder from the current directory, which
     run_reviewer sets to the packet; the model slug comes from `agy models` (an unknown slug is an error, never a
-    silent fallback)."""
-    argv = [exe, "--input-format", "stream-json", "--output-format", "stream-json"]
+    silent fallback). The session settings allow web search and nothing else: every other tool still asks for an
+    approval no one gives in a headless run, so the reviewer can search but cannot read files outside the message,
+    open pages or run commands, whatever the packet's third-party text tells it (tested with a planted instruction on
+    16 December 2026)."""
+    argv = [exe, "--input-format", "stream-json", "--output-format", "stream-json", "--settings", AGY_SEARCH_ONLY]
     if model:
         argv += ["--model", model]
     return argv

@@ -55,13 +55,7 @@ Ask explicitly: "Is this a development project or a research project?" A researc
 
 Research projects load no development plugins.
 
-Development projects get the toolkit at project scope, installed from the project directory and recorded in its `.claude/settings.json` (commit it):
-
-```
-claude plugin install security-guidance@claude-plugins-official --scope project
-```
-
-plus the language server that matches the stack, read from the files present: `package.json` or `tsconfig.json` means `typescript-lsp`, Python (`pyproject.toml`, `requirements.txt`, `*.py`) means `pyright-lsp`, both when both are there; a web front end also gets `frontend-design`. When the stack cannot be read, as in a new empty codebase, ask which languages the project will use. A language server needs its program on the PATH: check with `typescript-language-server --version` or `pyright-langserver --version`, and when it is missing give the user the one install command (`npm install -g typescript-language-server typescript`, `npm install -g pyright`). The committed settings file enables the plugins and installs nothing: each machine installs them for the folder (these commands, or the trust prompt for a collaborator), and a plugin enabled there with no install for the folder does not load, which the conventions check of aldogor-handoff reports.
+Development projects get, at project scope, installed from the project directory and recorded in its `.claude/settings.json` (commit it), the language server that matches the stack, read from the files present: `package.json` or `tsconfig.json` means `typescript-lsp`, Python (`pyproject.toml`, `requirements.txt`, `*.py`) means `pyright-lsp`, both when both are there; a web front end also gets `frontend-design`. A security review runs on request, before a release, with `/security-review`. When the stack cannot be read, as in a new empty codebase, ask which languages the project will use. A language server needs its program on the PATH: check with `typescript-language-server --version` or `pyright-langserver --version`, and when it is missing give the user the one install command (`npm install -g typescript-language-server typescript`, `npm install -g pyright`). The committed settings file enables the plugins and installs nothing: each machine installs them for the folder (these commands, or the trust prompt for a collaborator), and a plugin enabled there with no install for the folder does not load, which the conventions check of aldogor-handoff reports.
 
 ## Project conventions to seed
 
@@ -84,7 +78,7 @@ A document lives where its next version is made. A text that colleagues co-write
 
 ## History from a claude.ai project (optional)
 
-When the project continues work started in a claude.ai Project, its chats and memory block can be distilled into CLAUDE.md and the project's documents, and its knowledge documents kept in `archive/`, with a chat-export skill run where the claude.ai data export is kept, when the user has one. Offer it once, as a pointer.
+When the project continues work started in a claude.ai Project, its chats and memory block can be distilled into CLAUDE.md and the project's documents, and its knowledge documents kept in `archive/`, from the claude.ai data export when the user has one. Offer it once, as a pointer.
 
 ## Visibility, decided once
 

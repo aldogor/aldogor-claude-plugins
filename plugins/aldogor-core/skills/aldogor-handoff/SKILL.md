@@ -10,7 +10,7 @@ The close is a short sequence that the user walks through with you, in this orde
 
 ## 1. Open threads and the next priority
 
-Before anything is written, list what the session leaves open: questions put to the user and never answered, decisions still pending, work started and not finished, things promised in the chat ("I'll check X"), and background tasks or agents still running. Each thread closes now if it can (answer it, finish it, or stop a task that is no longer needed); one that cannot close in this session becomes an open item, with what unblocks it. Running background work is waited for or stopped on the user's word, never left behind in silence.
+Before anything is written, list what the session leaves open: questions put to the user and never answered, decisions still pending, work started and not finished, requests the user made in this session that nobody started, things promised in the chat ("I'll check X"), and background tasks or agents still running. Each thread closes now if it can (answer it, finish it, or stop a task that is no longer needed); one that cannot close in this session becomes an open item, with what unblocks it. Running background work is waited for or stopped on the user's word, never left behind in silence.
 
 When the user has not named the next priority in this session, ask in the same round what the next session should put first, with your recommendation drawn from the open items. The answer orders the open list and becomes the prompt's next task. A closed project has no next priority.
 
@@ -23,7 +23,7 @@ In a repository, the project's CLAUDE.md is its state. Bring it current in final
 
 The evidence a report will need (counts, yields, search results, sources, options rejected after a check) goes in the project's own document that the report draws on: the protocol, the methods notes, the search log. The history and its reasons go in the commit messages of step 5.
 
-In a claude.ai chat project, update, or produce for re-upload, the context file the project already uses, with the reasons behind its decisions, since there is no git. Where no state document exists yet, create the smallest one that fits the project's conventions and say where it now lives.
+In a claude.ai project, where the project keeps its state in Drive documents, update them through the connector; otherwise update the context file it already uses, with the reasons behind its decisions, since there is no git. A new state document is proposed to the user, not created.
 
 What stays out: the conversation's history, preferences and standing rules, anything the documents already say, lists of files touched.
 
@@ -48,7 +48,7 @@ When the project is a git repository and the session can run commands, settle it
 - development: each feature or fix on its own branch, merged into the main branch when its tests pass and then deleted;
 - shared: as development, with every branch reaching the main branch through a pull request that the owner merges.
 
-The closing edits to CLAUDE.md and the documents join the session's last commit when it is not yet pushed, and otherwise make one commit of their own, on the branch of the work they describe.
+The closing edits to CLAUDE.md and the documents join the session's last commit when it is not yet pushed, and otherwise make one commit of their own, on the branch of the work they describe. Where work reaches the main branch through a pull request, they join its branch before the merge; when the merge has already happened, they go in a small pull request of their own.
 
 Other rules the repository sets (no remote, who merges) hold too. Where no practice is named, propose the one that fits the project and write it into CLAUDE.md on the user's word.
 
@@ -56,7 +56,7 @@ Other rules the repository sets (no remote, who merges) hold too. Where no pract
 2. **Commit** the session's finished work, the updated documents included: one commit per completed task, its message in English, saying what changed and why, nothing secret and no `.env` staged.
 3. **Branch or worktree.** If the session worked outside the main branch, the work lands as the practice says: merged once its tests pass, or through a pull request; work not ready stays on its branch, and the open list says so. After a merge, delete the branch with `git branch -d` (it refuses an unmerged one) and the worktree, and offer to delete the remote branch. In a worktree that the desktop app manages, its own sync with the base branch comes before any manual merge.
 4. **Sync.** Fetch. If the remote has commits the local branch lacks, integrate them before pushing (a rebase in a repository only the user commits to, a merge or a pull request where the repository's rules say so) and report any conflict to the user instead of resolving it by guesswork.
-5. **Push.** In a private repository of research practice, push what is not yet on the remote and say so. In every other repository (shared or development practice, a pull request as the way in, a public repository), say what is not yet on the remote and ask whether to push; the push waits for the answer.
+5. **Push.** In a private repository of research practice, push what is not yet on the remote and say so. In a private repository where work reaches the main branch through a pull request, push the work branch, open its pull request and leave the merge to the user. In every other repository (development practice without pull requests, a public repository), say what is not yet on the remote and ask whether to push; the push waits for the answer.
 
 ## 5. The continuation prompt
 
@@ -68,4 +68,4 @@ Three to five lines in one fenced block, ready to paste, written once the steps 
 
 If the prompt needs more than five lines, the missing content belongs in the state documents.
 
-The block closes the final reply, after every tool call of the turn: a client may fold away text written before a tool call, and the prompt would not reach the user.
+The block closes the final reply, after every tool call of the turn: a client may fold away text written before a tool call, and the prompt would not reach the user. When work goes on after the prompt, the final reply of that work ends with the prompt again, brought up to date.
